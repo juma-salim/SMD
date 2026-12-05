@@ -104,9 +104,9 @@ function setMode(m){mode=m;$("aErr").textContent="";
     verify:["Verify your email","Enter the 6-digit code we sent to your email.","Verify email","Back to log in"]}[m];
   $("aT").textContent=T[0];$("aS").textContent=T[1];$("aBtn").textContent=T[2];$("aSw").textContent=T[3];
   var gs=m==="gsetup",sg=m==="signup"||gs;$("g-role").style.display=sg?"block":"none";$("g-name").style.display=sg?"block":"none";$("g-phone").style.display=sg?"block":"none";
-  $("g-cred").style.display=gs?"none":"block";var vf=m==="verify";$("g-code").style.display=(m==="reset"||vf)?"block":"none";$("l-code").textContent=vf?"Verification code":"Reset code";$("a-code").maxLength=vf?6:12;$("a-code").inputMode=vf?"numeric":"text";$("a-email").readOnly=vf;
+  $("g-cred").style.display=gs?"none":"block";var vf=m==="verify";$("g-code").style.display=(m==="reset"||vf)?"block":"none";$("l-code").textContent=vf?"Verification code":"Reset code";$("a-code").maxLength=vf?6:12;$("a-code").inputMode=vf?"numeric":"text";$("a-email").readOnly=vf;$("l-email").textContent=m==="signup"?"Email (optional)":"Email or phone";$("n-email").style.display=m==="signup"?"block":"none";
   var nopw=m==="forgot"||vf;$("a-pw").parentNode.style.display=nopw?"none":"block";var pwi=$("a-pw");pwi.type="password";$("l-pw").style.display=nopw?"none":"block";
-  $("g-google").style.display=(m==="login"||m==="signup")?"block":"none";
+  $("g-google").style.display=(m==="login"||m==="signup")&&!gHide?"block":"none";
   $("l-pw").textContent=m==="reset"?"New password":"Password";$("a-pw").autocomplete=m==="login"?"current-password":"new-password";
   $("aFg").style.display=(m==="login"||vf)?"inline":"none";$("aFg").textContent=vf?"Resend code":"Forgot password?";setRole(role);renderG()}
 $("roleSeg").addEventListener("click",function(e){var b=e.target.closest("button");if(b)setRole(b.dataset.r)});
@@ -115,7 +115,7 @@ $("aFg").addEventListener("click",function(){if(mode==="verify")return resendCod
 $("a-code").addEventListener("keydown",function(e){if(e.key==="Enter")$("aBtn").click()});
 function toVerify(email,msg){busy=false;$("aBtn").disabled=false;$("a-pw").value="";$("a-code").value="";setMode("verify");$("a-email").value=email;$("aS").textContent=msg;resendAt=Date.now()+60000;$("a-code").focus()}
 function resendCode(){var em=$("a-email").value.trim().toLowerCase();if(Date.now()<resendAt){toast("Please wait a minute before asking for another code.");return}
-  resendAt=Date.now()+60000;api("POST","/auth/resend",{email:em}).then(function(){toast("If this email is waiting for verification, a new code was sent.")},function(e){toast(e.message)})}
+  resendAt=Date.now()+60000;api("POST","/auth/resend",{email:em}).then(function(){toast("If this account is waiting for verification, a new code was sent.")},function(e){toast(e.message)})}
 $("a-pw").addEventListener("keydown",function(e){if(e.key==="Enter")$("aBtn").click()});
 function aerr(m){$("aErr").textContent=m;busy=false;$("aBtn").disabled=false}
 function work(){busy=true;$("aBtn").disabled=true}
@@ -126,9 +126,11 @@ $("aBtn").addEventListener("click",function(){
   if(busy)return;var name=$("a-name").value.trim(),ph=$("a-phone").value.trim(),em=$("a-email").value.trim().toLowerCase(),pw=$("a-pw").value,code=$("a-code").value.trim();
   $("aErr").textContent="";
   if(mode==="gsetup")return gFinish(name,ph);
-  if(!emailOk(em))return aerr("Enter a valid email address.");
+  var viaPhone=mode==="signup"&&!em;if(mode==="signup"&&em&&!emailOk(em))return aerr("Enter a valid email address, or leave it empty to use your phone.");
+  if(mode!=="signup"&&!emailOk(em)&&!phoneOk(em))return aerr("Enter your email or phone number.");
+  if(viaPhone&&!phoneOk(ph))return aerr("Enter a valid phone, e.g. 0712 345 678.");
   var fl=function(e){aerr(e.message)};
-  if(mode==="verify"){if(!/^\d{6}$/.test(code))return aerr("Enter the 6-digit code from your email.");work();
+  if(mode==="verify"){if(!/^\d{6}$/.test(code))return aerr("Enter the 6-digit code we sent you.");work();
     return api("POST","/auth/verify",{email:em,code:code}).then(function(j){start(j.user)}).catch(fl)}
   if(mode==="forgot"){work();return api("POST","/auth/forgot",{email:em}).then(function(){busy=false;$("aBtn").disabled=false;toast("If that account exists, a reset code was sent.");setMode("reset")}).catch(fl)}
   if(mode==="reset"){if(code.length<6)return aerr("Enter the reset code.");if(pw.length<8)return aerr("Password must be at least 8 characters.");work();
@@ -137,8 +139,8 @@ $("aBtn").addEventListener("click",function(){
   if(mode==="signup"){if(pw.length<8)return aerr("Password must be at least 8 characters.");if(name.length<2)return aerr("Enter your full name.");if(!phoneOk(ph))return aerr("Enter a valid phone, e.g. 0712 345 678.");var se=shipCheck()||consentCheck();if(se)return aerr(se)}
   work();
   var req=mode==="signup"?api("POST","/auth/signup",shipFields({name:name,phone:ph,email:em,password:pw,role:role})):api("POST","/auth/login",{email:em,password:pw});
-  req.then(function(j){if(j.needsVerify)return toVerify(j.email,"We sent a 6-digit code to "+j.email+". Enter it to continue.");start(j.user)})
-    .catch(function(e){if(e.data&&e.data.needsVerify)return toVerify(e.data.email||em,e.message);fl(e)})});
+  req.then(function(j){if(j.needsVerify)return toVerify(j.shown||j.email,"We sent a 6-digit code "+(j.via==="sms"?"by SMS to ":"to ")+(j.shown||j.email)+". Enter it to continue.");start(j.user)})
+    .catch(function(e){if(e.data&&e.data.needsVerify)return toVerify(e.data.shown||e.data.email||em,e.message);fl(e)})});
 function start(u,shops){
   chatReset();me=u;if(u.needConsent)showConsent();myShops=shops||[];busy=false;$("aBtn").disabled=false;["a-name","a-phone","a-email","a-pw","a-code","a-idn","a-dob","a-addr","a-shop"].forEach(function(i){$(i).value=""});navFor(u);
   var f=u.name.split(" ")[0];$("hi").textContent="Hi, "+f+"!";$("hj").textContent="Hi, "+f+"!";
@@ -150,9 +152,15 @@ $("delGo").addEventListener("click",function(){var btn=$("delGo");$("delErr").te
 $("out").addEventListener("click",function(){pushDrop().then(function(){return api("POST","/auth/logout")}).catch(function(){}).then(function(){resetLocal();toast("Logged out")})});
 
 /* Google sign-in (token is verified by the server) */
-var gReady=false;
-function renderG(){if(!gReady)return;var b=$("gBtn");b.textContent="";google.accounts.id.renderButton(b,{theme:"outline",size:"large",shape:"pill",text:mode==="signup"?"signup_with":"continue_with",width:Math.max(200,Math.min(360,b.clientWidth||300))})}
+var gReady=false,gHide=false,gNative=false,IN_APP=/; wv\)/.test(navigator.userAgent);
+/* Inside the Android app Google blocks its web button, so the app signs in natively and hands us the token. */
+window.onNativeGoogle=function(t){onG({credential:t})};
+window.onNativeGoogleErr=function(m){if(m&&m!=="cancelled")aerr(m)};
+function renderG(){if(!gReady)return;var b=$("gBtn");b.textContent="";
+  if(gNative){var n=el("button","btn sec",(mode==="signup"?"Sign up":"Continue")+" with Google");n.type="button";n.onclick=function(){try{window.SMDNative.googleSignIn(GOOGLE_CLIENT_ID)}catch(e){aerr("Google sign-in is not available here.")}};b.appendChild(n);return}
+google.accounts.id.renderButton(b,{theme:"outline",size:"large",shape:"pill",text:mode==="signup"?"signup_with":"continue_with",width:Math.max(200,Math.min(360,b.clientWidth||300))})}
 function loadG(){if(!GOOGLE_CLIENT_ID){$("gNote").textContent="Google sign-in is not enabled on this server.";return}
+  if(IN_APP){if(window.SMDNative){gNative=true;gReady=true;renderG()}else{gHide=true;$("g-google").style.display="none"}return}
   var sc=document.createElement("script");sc.src="https://accounts.google.com/gsi/client";sc.async=true;
   sc.onload=function(){try{google.accounts.id.initialize({client_id:GOOGLE_CLIENT_ID,callback:onG,auto_select:false,cancel_on_tap_outside:true});gReady=true;renderG()}catch(e){$("gNote").textContent="Google sign-in could not start."}};
   sc.onerror=function(){$("gNote").textContent="Could not reach Google. Check your connection."};document.head.appendChild(sc)}
@@ -186,7 +194,7 @@ $("nbArea").addEventListener("change",loadNear);
 
 /* Shop owner dashboard: add, hide and remove goods */
 var ownerShop=null;
-function ownerDraw(j){ownerShop=j.shop;var mo=j.money;$("oMoney").textContent=mo&&mo.orders?"Sales paid through the app: "+fmt(mo.earned)+" from "+mo.orders+" orders · paid to you "+fmt(mo.paid)+" · waiting for payout "+fmt(mo.owed):"";var sh=j.shop,st=$("oState");st.textContent="";
+function ownerDraw(j){ownerShop=j.shop;if(window.ownerTabs)ownerTabs();var mo=j.money;$("oMoney").textContent=mo&&mo.orders?"Sales paid through the app: "+fmt(mo.earned)+" from "+mo.orders+" orders · paid to you "+fmt(mo.paid)+" · waiting for payout "+fmt(mo.owed):"";var sh=j.shop,st=$("oState");st.textContent="";
   $("o-name").value=sh.name;
   var tg=el("span","tag"+(sh.approved?"":" warn"),sh.approved?"✓ Live: customers can order from you":"Waiting for admin approval");
   var l=el("p","note",sh.approved?"Shop area: "+sh.area+(sh.rec?" · ⭐ Recommended by SMD":""):"Shop area: "+sh.area+". Customers cannot see your shop until an admin approves it. You can add your goods now.");
@@ -225,6 +233,7 @@ function ownerEditor(it){var d=el("div","ied"),r=el("div","row"),nm=el("input"),
     bt.style.gridTemplateColumns="repeat(3,1fr)";bt.appendChild(sv);bt.appendChild(hd);bt.appendChild(rm);if(!it.active)nm.style.opacity=".55"}
   else{var a=el("button","btn","Add good");a.style.marginTop="6px";a.onclick=function(){var b=body();if(b)oCall("POST","/owner/items",b,function(){toast("Added")})};bt.style.gridTemplateColumns="1fr";bt.appendChild(a)}
   d.appendChild(bt);return d}
+window.SMD={api:api,el:el,$:$,fmt:fmt,toast:toast,shop:function(){return ownerShop}};
 function renderOwner(){return api("GET","/owner/shop").then(ownerDraw,function(e){toast(e.message)})}
 $("o-save").addEventListener("click",function(){var n=$("o-name").value.trim();$("oErr").textContent="";if(n.length<2){$("oErr").textContent="Enter the shop name.";return}
   api("PATCH","/owner/shop",{name:n}).then(function(j){ownerDraw(j);toast("Shop name saved")},function(e){$("oErr").textContent=e.message})});
@@ -454,9 +463,9 @@ function renderGoods(){var cs=curShop(),box=$("goods");if((cs?cs.id:null)!==cart
   $("l-it").textContent=cs&&cs.items.length?"Other items not on the list (optional)":"Item name";
   syncPay();
   if(cs)cs.items.forEach(function(i){var row=el("div","gi"+(cart[i.id]?" on":"")),t=el("div","gt"),q=el("div","qty"),m=el("button",null,"−"),n=el("span",null,String(cart[i.id]||0)),p=el("button",null,"+");
-    t.appendChild(el("b",null,i.name));t.appendChild(el("small",null,i.unit+" · "+fmt(i.price)));m.type="button";p.type="button";m.setAttribute("aria-label","Less "+i.name);p.setAttribute("aria-label","More "+i.name);
-    function set(v){v=Math.max(0,Math.min(50,v));if(v)cart[i.id]=v;else delete cart[i.id];n.textContent=String(v);row.classList.toggle("on",v>0);m.disabled=!v;showTotal()}
-    m.disabled=!cart[i.id];m.onclick=function(){set((cart[i.id]||0)-1)};p.onclick=function(){set((cart[i.id]||0)+1)};
+    t.appendChild(el("b",null,i.name));t.appendChild(el("small",null,i.unit+" · "+fmt(i.price)+(i.soldOut?" · Sold out":i.left?" · Only "+i.left+" left":"")));if(i.soldOut)row.classList.add("so");m.type="button";p.type="button";m.setAttribute("aria-label","Less "+i.name);p.setAttribute("aria-label","More "+i.name);
+    function set(v){v=Math.max(0,Math.min(i.left?Math.min(50,i.left):50,v));if(i.soldOut)v=0;if(v)cart[i.id]=v;else delete cart[i.id];n.textContent=String(v);row.classList.toggle("on",v>0);m.disabled=!v;showTotal()}
+    m.disabled=!cart[i.id];m.onclick=function(){set((cart[i.id]||0)-1)};p.onclick=function(){if(i.soldOut)return toast(i.name+" is sold out");if(i.left&&(cart[i.id]||0)>=i.left)return toast("Only "+i.left+" left");set((cart[i.id]||0)+1)};
     q.appendChild(m);q.appendChild(n);q.appendChild(p);row.appendChild(t);row.appendChild(q);box.appendChild(row)});
   showTotal()}
 /* Checkout payment choice: pay on delivery, or pay now with an M-Pesa STK Push (only offered when the server has Daraja configured) */
@@ -665,4 +674,5 @@ function drawFees(list){var box=$("flist");box.textContent="";FEES={};
   var ON='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>',
       OFF='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.9 17.9A10.9 10.9 0 0 1 12 19C5 19 1 12 1 12a19 19 0 0 1 5.1-5.9M9.9 5.1A10.4 10.4 0 0 1 12 5c7 0 11 7 11 7a19 19 0 0 1-2.2 3.2M1 1l22 22"/></svg>';
   b.innerHTML=ON;w.appendChild(b);
-  b.addEventListener("click",function(){var show=i.type==="password";i.type=show?"text":"password";b.innerHTML=show?OFF:ON;b.setAttribute("aria-label",show?"Hide password":"Show password");b.setAttribute("aria-pressed",show?"true":"false");i.focus()})})();
+  b.addEventListener("click",function(){var show=i.type==="password";i.type=show?"text":"password";b.innerHTML=show?OFF:ON;b.setAttribute("aria-label",show?"Hide password":"Show password");b.setAttribute("aria-pressed",show?"true":"false");i.focus()})
+})();

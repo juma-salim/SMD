@@ -130,3 +130,9 @@ Shop owners set weekly opening hours (East Africa Time) under My shop. Customers
 
 ## Staying awake (Render)
 `/healthz` returns `ok`. On the free Render plan the server sleeps after ~15 minutes idle and the first visit takes up to a minute. Use a paid always-on instance, or ping `/healthz` every 5 minutes with a free uptime monitor.
+
+## Phone sign-up (SMS)
+People can sign up and log in with a phone number instead of an email: leave the email box empty at sign-up. A 6-digit code is texted through Africa's Talking (set `AT_USERNAME`, `AT_API_KEY`, optional `AT_SENDER_ID` on Render; `SMS_DAILY_LIMIT` caps cost). The phone is stored internally as `2547…@phone.smd.invalid`; such accounts get codes by SMS and no emails. Tests: `node test-phone.js`.
+
+## Shop stock, till (POS) and reports
+Owners get Sell, Stock and Reports tabs under My shop. Stock is tracked per good (switch on by entering a count); online orders and counter sales share the count, sold-out goods are shown to customers, and cancelled orders or sales put stock back. The till supports cash, M-Pesa (to the owner's own till, recorded by hand), and credit with saved customers and part payments. Reports cover daily sales, best sellers, money owed, low stock and (when buying prices are set) profit. Tests: `node test-pos.js`.

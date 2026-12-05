@@ -31,7 +31,7 @@
       <label for="a-idn">ID number</label><input id="a-idn" maxlength="20" autocapitalize="characters" autocomplete="off">
       <div class="row"><div><label for="a-dob">Date of birth</label><input id="a-dob" type="date"></div><div><label for="a-addr">Home address</label><input id="a-addr" maxlength="120" autocomplete="street-address"></div></div>
       <p class="note">You will upload photos of your ID after confirming your email. An admin checks them before you can see jobs.</p></div>
-    <div id="g-cred"><label for="a-email">Email</label><input id="a-email" type="email" autocomplete="email" autocapitalize="none">
+    <div id="g-cred"><label for="a-email" id="l-email">Email or phone</label><input id="a-email" type="text" inputmode="email" autocomplete="username" autocapitalize="none" placeholder="you@example.com or 0712 345 678"><p class="note" id="n-email" style="display:none">Optional. Leave empty to get your code by SMS on the phone above.</p>
     <label for="a-pw" id="l-pw">Password</label><input id="a-pw" type="password" autocomplete="current-password"></div>
     <div id="g-code" style="display:none"><label for="a-code" id="l-code">Reset code</label><input id="a-code" autocomplete="one-time-code" maxlength="12" autocapitalize="characters"></div>
     <div id="g-consent" style="display:none"><label class="agree"><input type="checkbox" id="a-agree"><span>I have read and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Use and Privacy Policy</a>.</span></label>
@@ -175,12 +175,19 @@
 
 <section id="v-owner" class="view">
   <div class="card hero"><h2 id="oT">My shop</h2><p id="oS">Add the goods you sell and their prices. Customers order them through the app.</p></div>
+  <div class="otabs" id="oTabs" role="tablist"></div>
+  <div class="opane" data-p="shop">
   <div class="card"><div id="oState"></div><p class="note" id="oMoney"></p>
     <label for="o-name">Shop name</label><input id="o-name" maxlength="60"><button class="btn sec" id="o-save">Save name</button>
     <div class="err" id="oErr" role="alert"></div></div>
   <div class="card" id="oHours"></div>
   <div class="card"><b>Add a good</b><div id="oAdd"></div></div>
   <div id="oList"></div>
+  </div>
+  <div class="opane" data-p="till" style="display:none" id="pTill"></div>
+  <div class="opane" data-p="stock" style="display:none" id="pStock"></div>
+  <div class="opane" data-p="rep" style="display:none" id="pRep"></div>
+  <div id="rcpt" class="rcpt" style="display:none" role="dialog" aria-label="Receipt"></div>
 </section>
 
 <section id="v-set" class="view">
@@ -244,6 +251,7 @@
 <div class="toast" id="toast"></div>
 
 <script src="/app.js"></script>
+<script src="/pos.js"></script>
 <script src="/pwa.js"></script>
 </body>
 </html>

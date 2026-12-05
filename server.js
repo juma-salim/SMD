@@ -133,6 +133,7 @@ async function initDb() {
   await migrate();
   await db.executeMultiple(SCHEMA2);
   await addCol("catalog_shops", "owner_uid", "INTEGER"); /* set when a shop owner runs this shop */
+  await POS.init(q, addCol, db); /* stock, customers, counter sales */
   await addCol("catalog_shops", "hours", "TEXT"); /* weekly opening hours as JSON; empty = always open */
   await addCol("catalog_shops", "closed_now", "INTEGER NOT NULL DEFAULT 0"); /* the owner paused orders */
   await addCol("payments", "refunded", "INTEGER NOT NULL DEFAULT 0"); await addCol("payments", "refund_note", "TEXT");
@@ -147,6 +148,12 @@ const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const emailOk = (e) => typeof e === "string" && e.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 const norm = (p) => String(p).replace(/[\s\-()]/g, "");
 const phoneOk = (p) => typeof p === "string" && p.length <= 20 && /^(\+?254|0)[17]\d{8}$/.test(norm(p));
+/* A person may sign up and log in with a phone number instead of an email. Inside, that phone is stored as a private address such as
+   254712345678@phone.smd.invalid, so every email-based rule (unique account, codes, lockouts) works unchanged; codes go by SMS instead. */
+const POS = require("./pos"), SMS = require("./sms"), PHONE_DOM = "@phone.smd.invalid";
+const isPhoneId = (e) => typeof e === "string" && e.endsWith(PHONE_DOM);
+const ident = (raw) => { const v = String(raw || "").trim().toLowerCase(); if (v.includes("@")) return v; return phoneOk(v) ? "254" + norm(v).slice(-9) + PHONE_DOM : ""; };
+const shownId = (e) => isPhoneId(e) ? "0" + e.slice(3, 12) : e;
 class HttpError extends Error { constructor(s, m) { super(m); this.status = s; } }
 const bad = (m, s = 400) => { throw new HttpError(s, m); };
 function str(v, min, max, label) { /* trimmed string without control characters */
@@ -211,7 +218,7 @@ const DOC_KINDS = ["front", "back", "selfie"];
 const docsNeeded = (idType) => (idType === "Passport" ? ["front", "selfie"] : DOC_KINDS); /* a passport has no back side */
 const docsOf = async (uid) => (await q("SELECT kind FROM id_docs WHERE uid=?").all(uid)).map((d) => d.kind);
 async function pub(u) {
-  const o = {email: u.email, name: u.name, phone: u.phone, role: u.is_admin ? "admin" : u.is_owner ? "owner" : u.is_sub ? "subadmin" : u.role, veh: u.veh || "", area: u.area || "", needConsent: u.consent_ver !== CONSENT_VER, consentVer: CONSENT_VER};
+  const o = {email: isPhoneId(u.email) ? "" : u.email, name: u.name, phone: u.phone, role: u.is_admin ? "admin" : u.is_owner ? "owner" : u.is_sub ? "subadmin" : u.role, veh: u.veh || "", area: u.area || "", needConsent: u.consent_ver !== CONSENT_VER, consentVer: CONSENT_VER};
   if (o.role === "shipper") /* a shipper's own verification state (status: draft -> pending -> approved | rejected) */
     Object.assign(o, {status: u.status, rejectReason: u.reject_reason || "", idType: u.id_type || "", idNumber: u.id_number || "", dob: u.dob || "", address: u.address || "", docs: await docsOf(u.id)});
   if (o.role === "subadmin") o.areas = u.areas || await subAreas(u.id);
@@ -273,6 +280,15 @@ function readSetup(t) {
    Codes are only ever printed to the console when NODE_ENV is not production. Delivery problems are logged, never shown to the user. */
 let smtp = null;
 async function sendMail({to, subject, text, kind, code}) {
+  if (isPhoneId(to)) { /* phone-only account: only the code messages are texted; other notices are skipped */
+    if (kind !== "verify" && kind !== "reset") return;
+    try {
+      if (SMS.enabled()) await SMS.send("0" + to.slice(3, 12), kind === "verify" ? "SMD verification code: " + code + ". Valid 10 minutes. Do not share it." : "SMD password reset code: " + code + ". Valid 15 minutes. Do not share it.");
+      else if (!PROD) console.log("[dev] SMS " + kind + " code for " + to + ": " + code);
+      else console.error("No SMS provider configured (set AT_USERNAME and AT_API_KEY): cannot text a " + kind + " code.");
+    } catch (e) { console.error("sms delivery failed:", e.message); }
+    return;
+  }
   try {
     if (process.env.SMTP_HOST) {
       smtp = smtp || require("nodemailer").createTransport({host: process.env.SMTP_HOST, port: +process.env.SMTP_PORT || 587, secure: process.env.SMTP_SECURE === "1" || +process.env.SMTP_PORT === 465,
@@ -450,20 +466,21 @@ async function newUser(b, email, pw, google) {
   } catch (e) {
     if (e instanceof HttpError) throw e;
     if (idTaken(e)) bad("That ID number is already registered to another account. Contact support if this is a mistake.", 409);
-    bad("An account with this email already exists. Log in instead.", 409);
+    bad("An account with this email or phone already exists. Log in instead.", 409);
   }
 }
 
 api.post("/auth/signup", authLimit, wrap(async (req, res) => {
-  const b = req.body, email = String(b.email || "").trim().toLowerCase();
-  if (!emailOk(email)) bad("Enter a valid email address."); if (!pwOk(b.password)) bad("Password must be at least 8 characters.");
+  const b = req.body, byPhone = !String(b.email || "").trim(), email = byPhone ? ident(b.phone) : String(b.email).trim().toLowerCase();
+  if (byPhone && !SMS.enabled() && PROD) bad("Sign up with a phone number is not available yet. Please use an email address.");
+  if (!emailOk(email)) bad(byPhone ? "Enter a valid phone, e.g. 0712 345 678." : "Enter a valid email address."); if (!pwOk(b.password)) bad("Password must be at least 8 characters.");
   const uid = await newUser(b, email, await hashPw(b.password), false);
   await issueEmailCode(await q("SELECT * FROM users WHERE id=?").get(uid));
-  res.status(201).json({needsVerify: true, email}); /* no session until the emailed code is confirmed */
+  res.status(201).json({needsVerify: true, email, shown: shownId(email), via: byPhone ? "sms" : "email"}); /* no session until the emailed code is confirmed */
 }));
 
 api.post("/auth/verify", authLimit, wrap(async (req, res) => {
-  const email = String(req.body.email || "").trim().toLowerCase(), code = String(req.body.code || "").trim();
+  const email = ident(req.body.email), code = String(req.body.code || "").trim();
   if (!emailOk(email) || !/^\d{6}$/.test(code)) bad("Invalid or expired code.");
   await guard("verify:" + email);
   const u = await q("SELECT * FROM users WHERE email=?").get(email), r = u && !u.email_verified && await q("SELECT * FROM email_codes WHERE uid=?").get(u.id);
@@ -475,23 +492,23 @@ api.post("/auth/verify", authLimit, wrap(async (req, res) => {
 }));
 
 api.post("/auth/resend", authLimit, wrap(async (req, res) => {
-  const email = String(req.body.email || "").trim().toLowerCase();
+  const email = ident(req.body.email);
   const u = emailOk(email) && await q("SELECT * FROM users WHERE email=? AND email_verified=0").get(email);
   if (u) await issueEmailCode(u); /* one per minute; identical reply whether or not the account exists */
   res.json({ok: true});
 }));
 
 api.post("/auth/login", authLimit, wrap(async (req, res) => {
-  const email = String(req.body.email || "").trim().toLowerCase(), pw = req.body.password;
-  if (!emailOk(email) || typeof pw !== "string" || !pw || pw.length > 200) bad("Wrong email or password.", 401);
+  const email = ident(req.body.email), pw = req.body.password;
+  if (!emailOk(email) || typeof pw !== "string" || !pw || pw.length > 200) bad("Wrong email, phone or password.", 401);
   await guard("login:" + email);
   const u = await q("SELECT * FROM users WHERE email=?").get(email);
   const ok = await checkPw(pw, u && u.pw ? u.pw : await DUMMY);
-  if (!u || !u.pw || !ok) { await fail("login:" + email); bad("Wrong email or password. If you signed up with Google, use Continue with Google.", 401); }
+  if (!u || !u.pw || !ok) { await fail("login:" + email); bad("Wrong email, phone or password. If you signed up with Google, use Continue with Google.", 401); }
   await clear("login:" + email);
   if (!u.email_verified) { /* right password but email never confirmed: send a fresh code and ask for it */
     await issueEmailCode(u);
-    return res.status(403).json({error: "Please verify your email first. We sent a code to " + email + ".", needsVerify: true, email});
+    return res.status(403).json({error: "Please verify first. We sent a code to " + shownId(email) + ".", needsVerify: true, email, shown: shownId(email), via: isPhoneId(email) ? "sms" : "email"});
   }
   await login(res, u.id); res.json({user: await pub(u)});
 }));
@@ -502,7 +519,7 @@ api.post("/auth/logout", wrap(async (req, res) => {
 }));
 
 api.post("/auth/forgot", authLimit, wrap(async (req, res) => {
-  const email = String(req.body.email || "").trim().toLowerCase();
+  const email = ident(req.body.email);
   if (emailOk(email)) {
     const u = await q("SELECT id,pw,email_verified FROM users WHERE email=?").get(email);
     const r = u && await q("SELECT created FROM resets WHERE uid=?").get(u.id);
@@ -516,7 +533,7 @@ api.post("/auth/forgot", authLimit, wrap(async (req, res) => {
 }));
 
 api.post("/auth/reset", authLimit, wrap(async (req, res) => {
-  const email = String(req.body.email || "").trim().toLowerCase(), code = String(req.body.code || "").trim().toUpperCase(), pw = req.body.password;
+  const email = ident(req.body.email), code = String(req.body.code || "").trim().toUpperCase(), pw = req.body.password;
   if (!emailOk(email) || code.length < 6 || code.length > 12) bad("Invalid or expired code.");
   if (!pwOk(pw)) bad("Password must be at least 8 characters.");
   await guard("reset:" + email);
@@ -599,7 +616,7 @@ api.post("/me/verification", need("shipper"), wrap(async (req, res) => { /* save
   if (miss.length) bad("Please upload: " + miss.map((k) => ({front: "ID front", back: "ID back", selfie: "selfie with ID"})[k]).join(", ") + ".");
   try { await q("UPDATE users SET id_type=?, id_number=?, dob=?, address=?, status='pending', reject_reason=NULL WHERE id=?").run(id.idType, id.idNumber, id.dob, id.address, u.id); }
   catch (e) { if (idTaken(e)) bad("That ID number is already registered to another account. Contact support if this is a mistake.", 409); throw e; }
-  notifyAdmins("New shipper awaiting approval", u.name + " (" + u.email + ") submitted ID documents. Open SMD > Review to approve or reject.", u.area);
+  notifyAdmins("New shipper awaiting approval", u.name + " (" + shownId(u.email) + ") submitted ID documents. Open SMD > Review to approve or reject.", u.area);
   res.json({user: await pub(await q("SELECT * FROM users WHERE id=?").get(u.id))});
 }));
 
@@ -616,7 +633,7 @@ api.get("/admin/shippers", reviewer, wrap(async (req, res) => {
   const sc = scope(req), ac = areaClause(sc), args = sc ? sc : [];
   const rows = await q("SELECT id,name,email,phone,veh,area,id_type,id_number,dob,address,status,reject_reason,created,reviewed_at FROM users WHERE role='shipper' AND is_admin=0 AND status=?" + ac + " ORDER BY created ASC LIMIT 200").all(s, ...args);
   const counts = {}; for (const k of SHIP_STATUS) counts[k] = (await q("SELECT COUNT(*) c FROM users WHERE role='shipper' AND is_admin=0 AND status=?" + ac).get(k, ...args)).c;
-  const shippers = []; for (const r of rows) shippers.push({id: r.id, name: r.name, email: r.email, phone: r.phone, veh: r.veh, area: r.area, idType: r.id_type, idNumber: r.id_number, dob: r.dob, address: r.address, status: r.status, reason: r.reject_reason || "", at: r.created, reviewed: r.reviewed_at, docs: await docsOf(r.id)});
+  const shippers = []; for (const r of rows) shippers.push({id: r.id, name: r.name, email: shownId(r.email), phone: r.phone, veh: r.veh, area: r.area, idType: r.id_type, idNumber: r.id_number, dob: r.dob, address: r.address, status: r.status, reason: r.reject_reason || "", at: r.created, reviewed: r.reviewed_at, docs: await docsOf(r.id)});
   res.json({counts, shippers});
 }));
 api.get("/admin/shippers/:id/docs/:kind", reviewer, wrap(async (req, res) => {
@@ -649,7 +666,7 @@ async function catalog(all) {
   const shops = await q("SELECT * FROM catalog_shops" + (all ? "" : " WHERE active=1") + " ORDER BY (owner_uid IS NOT NULL AND active=0) DESC, recommended DESC, name COLLATE NOCASE").all();
   const items = await q("SELECT * FROM catalog_items" + (all ? "" : " WHERE active=1") + " ORDER BY name COLLATE NOCASE, unit").all();
   return shops.map((s) => ({id: s.id, area: s.area, name: s.name, rec: !!s.recommended, active: !!s.active, owned: s.owner_uid != null, ...shopHours(s, all),
-    items: items.filter((i) => i.shop_id === s.id).map((i) => ({id: i.id, name: i.name, unit: i.unit, price: i.price, active: !!i.active}))}));
+    items: items.filter((i) => i.shop_id === s.id).map((i) => ({id: i.id, name: i.name, unit: i.unit, price: i.price, active: !!i.active, soldOut: i.stock != null && i.stock <= 0, left: i.stock != null && i.stock > 0 && i.stock <= 10 ? i.stock : null}))}));
 }
 api.get("/shops", need("sender"), wrap(async (req, res) => res.json(await catalog(false))));
 const idp = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : bad("Not found.", 404); };
@@ -701,8 +718,9 @@ const myShop = async (req) => (await q("SELECT * FROM catalog_shops WHERE owner_
 async function ownerView(sh) {
   const items = await q("SELECT * FROM catalog_items WHERE shop_id=? ORDER BY name COLLATE NOCASE, unit").all(sh.id);
   const L = await ledger(), sales = L.shops.get("s:" + sh.id) || {earned: 0, n: 0}, got = L.paid.get("shop|s:" + sh.id) || 0;
-  return {money: {earned: sales.earned, paid: got, owed: Math.max(0, sales.earned - got), orders: sales.n}, shop: {id: sh.id, name: sh.name, area: sh.area, approved: !!sh.active, rec: !!sh.recommended, ...shopHours(sh, true), items: items.map((i) => ({id: i.id, name: i.name, unit: i.unit, price: i.price, active: !!i.active}))}};
+  return {money: {earned: sales.earned, paid: got, owed: Math.max(0, sales.earned - got), orders: sales.n}, shop: {id: sh.id, name: sh.name, area: sh.area, approved: !!sh.active, rec: !!sh.recommended, ...shopHours(sh, true), items: items.map((i) => ({id: i.id, name: i.name, unit: i.unit, price: i.price, active: !!i.active, stock: i.stock == null ? null : i.stock, low: i.low_at, cost: i.cost == null ? null : i.cost}))}};
 }
+POS.install(api, {q, need, wrap, bad, idp, myShop});
 api.get("/owner/shop", need("owner"), wrap(async (req, res) => res.json(await ownerView(await myShop(req)))));
 api.patch("/owner/shop", need("owner"), wrap(async (req, res) => {
   const sh = await myShop(req), name = str(req.body.name, 2, 60, "Shop name");
@@ -758,7 +776,7 @@ api.post("/deliveries/:id/rate", need("sender"), wrap(async (req, res) => {
 const areasIn = (v) => { if (!Array.isArray(v) || !v.length || v.length > 20 || !v.every((a) => typeof a === "string" && Object.hasOwn(C.AREAS, a))) bad("Choose at least one area."); return [...new Set(v)]; };
 async function subList() {
   const rows = await q("SELECT id,name,email,phone FROM users WHERE is_sub=1 ORDER BY name COLLATE NOCASE").all(), out = [];
-  for (const r of rows) out.push({id: r.id, name: r.name, email: r.email, phone: r.phone, areas: await subAreas(r.id)});
+  for (const r of rows) out.push({id: r.id, name: r.name, email: shownId(r.email), phone: r.phone, areas: await subAreas(r.id)});
   return out;
 }
 api.get("/admin/subs", adminOnly, wrap(async (req, res) => res.json({subs: await subList()})));
@@ -867,9 +885,10 @@ api.post("/deliveries", need("sender"), wrap(async (req, res) => {
       const id = li && li.id, n = li && li.q;
       if (!Number.isInteger(id) || !Number.isInteger(n) || n < 1 || n > 50 || seen.has(id)) bad("Check the goods and quantities (1 to 50 each).");
       seen.add(id);
-      const row = await q("SELECT name,unit,price FROM catalog_items WHERE id=? AND shop_id=? AND active=1").get(id, shopId); /* price comes from OUR list, never from the client */
+      const row = await q("SELECT name,unit,price,stock FROM catalog_items WHERE id=? AND shop_id=? AND active=1").get(id, shopId); /* price comes from OUR list, never from the client */
       if (!row) bad("A chosen item is no longer available. Refresh and try again.", 409);
-      lines.push({n: row.name, u: row.unit, p: row.price, q: n});
+      if (row.stock != null && row.stock < n) bad(row.stock > 0 ? row.name + ": only " + row.stock + " left. Lower the quantity." : row.name + " is sold out.", 409);
+      lines.push({n: row.name, u: row.unit, p: row.price, q: n, i: id});
     }
   }
   const custom = lines.length ? (b.it ? str(b.it, 0, 80, "Other items") : "") : str(b.it, 2, 80, "Item name");
@@ -898,6 +917,7 @@ api.post("/deliveries", need("sender"), wrap(async (req, res) => {
     catch (e) { id = null; }
   }
   if (!id) bad("Could not create request. Try again.", 500);
+  if (shopId != null && lines.length) { const short = await POS.take(q, shopId, lines, "online", id); if (short) { await q("DELETE FROM deliveries WHERE id=?").run(id); bad(short + " Refresh and try again.", 409); } } /* shared stock with the shop's counter sales */
   announceJob(id); /* not awaited: alerts shippers when the job is already on the board (unpaid M-Pesa orders are announced once paid) */
   res.status(201).json(mapD(await q("SELECT * FROM deliveries WHERE id=?").get(id), "s"));
 }));
@@ -906,8 +926,10 @@ api.delete("/deliveries/:id", need("sender"), wrap(async (req, res) => {
   const d = await q("SELECT pay_state FROM deliveries WHERE id=? AND owner=? AND step=0").get(id, req.user.id);
   if (d && d.pay_state === "paid") bad("This request is already paid by M-Pesa. Contact support to cancel and get a refund.", 409);
   if (d && await q("SELECT 1 x FROM payments WHERE delivery_id=? AND status IN ('initiating','pending')").get(id)) bad("An M-Pesa payment is in progress. Wait a minute, then try again.", 409);
+  const old = await q("SELECT shop_id,items FROM deliveries WHERE id=? AND owner=?").get(id, req.user.id);
   const r = await q("DELETE FROM deliveries WHERE id=? AND owner=? AND step=0 AND pay_state<>'paid'").run(id, req.user.id);
   if (!r.changes) bad("Only your own pending requests can be cancelled.", 409);
+  if (old && old.shop_id && old.items) { try { await POS.give(q, old.shop_id, JSON.parse(old.items).map((l) => ({i: l.i, n: l.n, q: l.q})), "cancel", id); } catch (e) {} }
   res.json({ok: true});
 }));
 
