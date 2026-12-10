@@ -1,4 +1,5 @@
 "use strict";
+process.env.ALLOW_OTHER_SHOPS = "1"; /* these tests order from typed shop names; test-listed.js checks the default (listed shops only) */
 /* End-to-end test of the M-Pesa STK Push checkout against a MOCK Daraja server (no Safaricom account or internet needed).
    Run: node test-mpesa.js */
 const http = require("node:http"), {spawn} = require("node:child_process"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");

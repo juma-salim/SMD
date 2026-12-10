@@ -136,3 +136,6 @@ People can sign up and log in with a phone number instead of an email: leave the
 
 ## Shop stock, till (POS) and reports
 Owners get Sell, Stock and Reports tabs under My shop. Stock is tracked per good (switch on by entering a count); online orders and counter sales share the count, sold-out goods are shown to customers, and cancelled orders or sales put stock back. The till supports cash, M-Pesa (to the owner's own till, recorded by hand), and credit with saved customers and part payments. Reports cover daily sales, best sellers, money owed, low stock and (when buying prices are set) profit. Tests: `node test-pos.js`.
+
+## Automatic shipper payouts (M-Pesa B2C)
+When a delivery is completed (shipper marked delivered, sender confirmed, M-Pesa payment received) the shipper's share (100 − `PLATFORM_FEE_PCT`, default 85%) of the *delivery fee* is sent to their phone through Daraja B2C. One payout per order. If B2C is not configured, or a payout fails, the money stays "owed" and the admin can retry (Admin → Money → Automatic shipper payouts) or pay by hand. Cash orders never pass through us, so they have no payout. To switch on: ask Safaricom to enable B2C on your Paybill and fund it, create an API operator, set the `MPESA_B2C*` variables from `.env.example` on Render, and test in the sandbox first. Tests: `node test-b2c.js`.

@@ -60,6 +60,8 @@ CREATE INDEX IF NOT EXISTS r_ship ON ratings(shipper);
 /* Money the admin has paid out to a shipper (ref 'u:<id>') or a shop (ref 's:<id>' or 'n:<name>|<area>'). What is OWED is worked out from completed, M-Pesa-paid orders minus these rows. */
 CREATE TABLE IF NOT EXISTS payouts(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL, label TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0), note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS po_ref ON payouts(kind, ref);
+CREATE TABLE IF NOT EXISTS order_photos(id TEXT PRIMARY KEY, uid INTEGER NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL, delivery_id TEXT, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS b2c(id INTEGER PRIMARY KEY, delivery_id TEXT NOT NULL UNIQUE, shipper INTEGER NOT NULL, phone TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL, orig_id TEXT NOT NULL UNIQUE, conv_id TEXT, receipt TEXT, note TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL);
 /* Sub-admins: verified accounts the main admin has given the job of reviewing shippers and owner shops in certain areas only. */
 CREATE TABLE IF NOT EXISTS sub_areas(uid INTEGER NOT NULL, area TEXT NOT NULL, PRIMARY KEY(uid, area));
 /* Browser push subscriptions of shippers (one row per device) */
@@ -133,6 +135,7 @@ async function initDb() {
   await migrate();
   await db.executeMultiple(SCHEMA2);
   await addCol("catalog_shops", "owner_uid", "INTEGER"); /* set when a shop owner runs this shop */
+  await addCol("deliveries", "photo_id", "TEXT"); /* photo of goods that are not on the shop's list */
   await POS.init(q, addCol, db); /* stock, customers, counter sales */
   await addCol("catalog_shops", "hours", "TEXT"); /* weekly opening hours as JSON; empty = always open */
   await addCol("catalog_shops", "closed_now", "INTEGER NOT NULL DEFAULT 0"); /* the owner paused orders */
@@ -235,7 +238,7 @@ const approved = (req, res, next) => (req.user.status === "approved" ? next() : 
 /* ---------- Delivery mapping (field names match the original UI) ---------- */
 const pin = (s) => (s ? JSON.parse(s) : null);
 function mapD(d, view) { /* view: s = sender (owner), j = open job board, m = shipper's own job */
-  const o = {id: d.id, shop: d.shop, from: d.src, to: d.dst, land: d.land, drop: d.drop_, pp: pin(d.pp), dp: pin(d.dp), it: d.item, w: d.w, s: d.spd, price: d.price, goods: d.goods || 0, total: d.price + (d.goods || 0), items: d.items ? JSON.parse(d.items) : [], custom: d.custom || "", step: d.step, at: d.at, shipOk: !!d.ship_ok, ownOk: !!d.own_ok, pay: d.pay, payState: d.pay_state, deferMin: C.DEFER_MIN};
+  const o = {photo: !!d.photo_id, id: d.id, shop: d.shop, from: d.src, to: d.dst, land: d.land, drop: d.drop_, pp: pin(d.pp), dp: pin(d.dp), it: d.item, w: d.w, s: d.spd, price: d.price, goods: d.goods || 0, total: d.price + (d.goods || 0), items: d.items ? JSON.parse(d.items) : [], custom: d.custom || "", step: d.step, at: d.at, shipOk: !!d.ship_ok, ownOk: !!d.own_ok, pay: d.pay, payState: d.pay_state, deferMin: C.DEFER_MIN};
   if (view === "s" || view === "m") { o.receipt = d.receipt || ""; o.laterOk = d.pay_state === "awaiting" && laterOk(d); }
   if (view === "s") { o.rating = Number(d.rstars) || 0; Object.assign(o, {rn: d.rn, rp: d.rp, shipper: d.shipper ? true : "", shipperName: d.sname || "", shipperPhone: d.sphone || "", veh: d.veh || ""}); }
   if (view === "m") Object.assign(o, {rn: d.rn, rp: d.rp, sn: d.oname, sp: d.ophone, shipper: true});
@@ -394,7 +397,7 @@ api.use((req, res, next) => { /* CSRF defence in depth (cookie is already SameSi
   const o = req.headers.origin;
   if (o) { let h = ""; try { h = new URL(o).host; } catch (e) {} if (h !== req.headers.host) return next(new HttpError(403, "Cross-site request blocked.")); }
   else if (req.headers["sec-fetch-site"] === "cross-site") return next(new HttpError(403, "Cross-site request blocked."));
-  const photo = req.method === "PUT" && /^\/me\/id-docs\/[a-z]+$/.test(req.path) && req.is(["image/jpeg", "image/png"]); /* the only non-JSON write: ID photo upload */
+  const photo = ((req.method === "PUT" && /^\/me\/id-docs\/[a-z]+$/.test(req.path)) || (req.method === "POST" && req.path === "/deliveries/photo")) && req.is(["image/jpeg", "image/png"]); /* the only non-JSON writes: ID photo and goods photo uploads */
   if (!photo && !req.is("json")) return next(new HttpError(415, "JSON required."));
   next();
 });
@@ -429,7 +432,7 @@ async function dropOwnerShop(uid) {
   await q("DELETE FROM catalog_shops WHERE owner_uid=?").run(uid);
 }
 async function dropUnverified(id) {
-  for (const t of ["sessions", "resets", "email_codes", "shops", "id_docs", "push_subs", "sub_areas"]) await q("DELETE FROM " + t + " WHERE uid=?").run(id);
+  for (const t of ["sessions", "resets", "email_codes", "shops", "id_docs", "order_photos", "push_subs", "sub_areas"]) await q("DELETE FROM " + t + " WHERE uid=?").run(id);
   await dropOwnerShop(id);
   await q("DELETE FROM deliveries WHERE owner=?").run(id);
   await q("DELETE FROM users WHERE id=?").run(id);
@@ -609,6 +612,24 @@ async function sendDoc(res, uid, kind) {
   const d = DOC_KINDS.includes(kind) && await q("SELECT mime,data FROM id_docs WHERE uid=? AND kind=?").get(uid, kind); if (!d) bad("Not found.", 404);
   res.set({"Content-Type": d.mime, "Cache-Control": "private, no-store", "Content-Disposition": "inline", "X-Content-Type-Options": "nosniff"}); res.send(Buffer.from(d.data));
 }
+const isImg = (b) => Buffer.isBuffer(b) && b.length > 8 && (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? "image/png" : (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) ? "image/jpeg" : "");
+/* Photo of goods that are not on a shop's list: uploaded first, then attached to the order by its id */
+api.post("/deliveries/photo", need("sender"), photoLimit, express.raw({type: ["image/jpeg", "image/png"], limit: "4mb"}), wrap(async (req, res) => {
+  const mime = isImg(req.body); if (!mime) bad("Please add a JPEG or PNG photo.", 415);
+  if (req.body.length < 3000) bad("That photo is too small to see. Take a clearer one.");
+  if ((await q("SELECT COUNT(*) c FROM order_photos WHERE uid=? AND delivery_id IS NULL").get(req.user.id)).c >= 10) bad("Too many unused photos. Place your order first.", 429);
+  const id = crypto.randomBytes(12).toString("hex");
+  await q("INSERT INTO order_photos(id,uid,mime,data,created) VALUES(?,?,?,?,?)").run(id, req.user.id, mime, req.body, Date.now());
+  res.status(201).json({id});
+}));
+/* Who may see it: the sender, an approved shipper who can see the job (open board, or theirs), and admins */
+api.get("/deliveries/:id/photo", wrap(async (req, res) => {
+  const u = req.user; if (!u) bad("Please log in.", 401);
+  const d = await q("SELECT id, owner, shipper, step, pay_state, photo_id FROM deliveries WHERE id=?").get(String(req.params.id)); if (!d || !d.photo_id) bad("Not found.", 404);
+  const ok = d.owner === u.id || d.shipper === u.id || u.is_admin || u.is_sub || (u.role === "shipper" && u.status === "approved" && d.step === 0 && !d.shipper && d.pay_state !== "awaiting"); if (!ok) bad("Not found.", 404);
+  const p = await q("SELECT mime,data FROM order_photos WHERE id=?").get(d.photo_id); if (!p) bad("Not found.", 404);
+  res.set({"Content-Type": p.mime, "Cache-Control": "private, max-age=3600", "Content-Disposition": "inline", "X-Content-Type-Options": "nosniff"}); res.send(Buffer.from(p.data));
+}));
 api.get("/me/id-docs/:kind", need("shipper"), wrap((req, res) => sendDoc(res, req.user.id, req.params.kind)));
 api.post("/me/verification", need("shipper"), wrap(async (req, res) => { /* save the ID details and send everything to the admin for review */
   const u = req.user; editable(u);
@@ -824,6 +845,7 @@ async function ledger() {
     if (d.goods > 0) { const id = d.shop_id || d.mid, ref = id ? "s:" + id : "n:" + d.shop + "|" + d.src, r = shops.get(ref) || {earned: 0, n: 0, name: d.shop, area: d.src, id: id || null}; r.earned += d.goods; r.n++; shops.set(ref, r); }
   }
   const paid = new Map(); for (const p of await q("SELECT kind, ref, SUM(amount) a FROM payouts GROUP BY kind, ref").all()) paid.set(p.kind + "|" + p.ref, Number(p.a));
+  for (const p of await q("SELECT shipper, SUM(amount) a FROM b2c WHERE status IN ('pending','success') GROUP BY shipper").all()) paid.set("shipper|u:" + p.shipper, (paid.get("shipper|u:" + p.shipper) || 0) + Number(p.a)); /* automatic payouts, including ones still on their way */
   const owed = (kind, ref, earned) => Math.max(0, earned - (paid.get(kind + "|" + ref) || 0));
   return {ships, shops, paid, owed, share: SHARE, platform};
 }
@@ -839,8 +861,15 @@ api.get("/admin/money", need("admin"), wrap(async (req, res) => {
   const issues = await q("SELECT p.id, p.status, p.amount, p.receipt, p.phone, p.result_desc, p.created, p.refunded, p.refund_note, p.delivery_id, u.name FROM payments p LEFT JOIN users u ON u.id=p.uid WHERE p.status IN ('mismatch','duplicate','orphan') ORDER BY p.refunded ASC, p.created DESC LIMIT 100").all();
   const col = await q("SELECT COALESCE(SUM(amount),0) a, COUNT(*) n FROM payments WHERE status='success'").get();
   const hist = await q("SELECT id, kind, label, amount, note, created FROM payouts ORDER BY created DESC LIMIT 30").all();
+  const auto = (await q("SELECT b.id, b.delivery_id, b.amount, b.status, b.receipt, b.note, b.created, u.name FROM b2c b LEFT JOIN users u ON u.id=b.shipper ORDER BY b.id DESC LIMIT 40").all()).map((x) => ({id: x.id, order: x.delivery_id, name: x.name || "Deleted user", amount: x.amount, status: x.status, receipt: x.receipt || "", note: x.note || "", at: x.created}));
   const sum = (a, k) => a.reduce((t, x) => t + x[k], 0);
-  res.json({share: L.share, platformPct: PLATFORM_PCT, platformEarned: L.platform, collected: Number(col.a), orders: Number(col.n), owedShippers: sum(ships, "owed"), owedShops: sum(shops, "owed"), shippers: ships, shops, issues: issues.map((i) => ({id: i.id, status: i.status, amount: i.amount, receipt: i.receipt || "", phone: i.phone, name: i.name || "", order: i.delivery_id, desc: i.result_desc || "", at: i.created, refunded: !!i.refunded, note: i.refund_note || ""})), payouts: hist});
+  res.json({share: L.share, platformPct: PLATFORM_PCT, platformEarned: L.platform, collected: Number(col.a), orders: Number(col.n), owedShippers: sum(ships, "owed"), owedShops: sum(shops, "owed"), shippers: ships, shops, issues: issues.map((i) => ({id: i.id, status: i.status, amount: i.amount, receipt: i.receipt || "", phone: i.phone, name: i.name || "", order: i.delivery_id, desc: i.result_desc || "", at: i.created, refunded: !!i.refunded, note: i.refund_note || ""})), payouts: hist, auto, autoOn: M.b2cEnabled()});
+}));
+api.post("/admin/b2c/:id/retry", need("admin"), wrap(async (req, res) => {
+  const row = await q("SELECT * FROM b2c WHERE id=?").get(idp(req.params.id)); if (!row) bad("Not found.", 404);
+  if (row.status !== "failed") bad("Only a failed payout can be retried. If it says waiting, check the M-Pesa statement first.", 409);
+  if (!M.b2cEnabled()) bad("Automatic payouts are not set up.", 409);
+  await payShipper(row.delivery_id, true); res.json(await q("SELECT id, status, note FROM b2c WHERE id=?").get(row.id));
 }));
 api.post("/admin/payouts", need("admin"), wrap(async (req, res) => {
   const b = req.body, kind = b.kind === "shipper" ? "shipper" : b.kind === "shop" ? "shop" : bad("Choose shipper or shop."), ref = typeof b.ref === "string" ? b.ref : "";
@@ -872,6 +901,8 @@ api.post("/deliveries", need("sender"), wrap(async (req, res) => {
     if (!sh || sh.area !== b.from) bad("That shop is not available in the chosen pickup area. Refresh and try again.", 409);
     if (!HOURS.status(sh).open) bad(closedMsg(sh), 409);
     shop = sh.name; shopId = sh.id;
+  } else if (process.env.ALLOW_OTHER_SHOPS !== "1") {
+    bad("Please choose one of our listed shops. Orders from other shops are not available yet.");
   } else {
     shop = str(b.shop, 2, 60, "Shop name");
     const reg = Object.hasOwn(C.AREAS, b.from) && await q("SELECT * FROM catalog_shops WHERE area=? AND name=? COLLATE NOCASE AND active=1").get(b.from, shop); /* typing a registered shop's name does not skip its opening hours */
@@ -892,6 +923,13 @@ api.post("/deliveries", need("sender"), wrap(async (req, res) => {
     }
   }
   const custom = lines.length ? (b.it ? str(b.it, 0, 80, "Other items") : "") : str(b.it, 2, 80, "Item name");
+  /* Anything typed that is not on the shop's list needs a photo, so the shipper knows exactly what to buy */
+  let photoId = null;
+  if (custom && shopId != null && process.env.ALLOW_OTHER_SHOPS !== "1") { /* ALLOW_OTHER_SHOPS=1 switches back to the old free-form ordering */
+    if (typeof b.photo !== "string" || !/^[a-f0-9]{24}$/.test(b.photo)) bad("Add a photo of the item that is not on the shop's list.");
+    const ph = await q("SELECT id FROM order_photos WHERE id=? AND uid=? AND delivery_id IS NULL").get(b.photo, req.user.id); if (!ph) bad("That photo expired. Please add it again.");
+    photoId = ph.id;
+  }
   const goods = lines.reduce((t, l) => t + l.p * l.q, 0);
   const item = (lines.map((l) => l.q + " × " + l.n + (l.u ? " (" + l.u + ")" : "")).join(", ") + (custom ? (lines.length ? " + " : "") + custom : "")).slice(0, 400);
   if (!phoneOk(b.rp)) bad("Recipient phone looks like 0712 345 678.");
@@ -918,6 +956,7 @@ api.post("/deliveries", need("sender"), wrap(async (req, res) => {
   }
   if (!id) bad("Could not create request. Try again.", 500);
   if (shopId != null && lines.length) { const short = await POS.take(q, shopId, lines, "online", id); if (short) { await q("DELETE FROM deliveries WHERE id=?").run(id); bad(short + " Refresh and try again.", 409); } } /* shared stock with the shop's counter sales */
+  if (photoId) { await q("UPDATE deliveries SET photo_id=? WHERE id=?").run(photoId, id); await q("UPDATE order_photos SET delivery_id=? WHERE id=?").run(id, photoId); }
   announceJob(id); /* not awaited: alerts shippers when the job is already on the board (unpaid M-Pesa orders are announced once paid) */
   res.status(201).json(mapD(await q("SELECT * FROM deliveries WHERE id=?").get(id), "s"));
 }));
@@ -951,7 +990,33 @@ api.post("/jobs/:id/accept", need("shipper"), approved, wrap(async (req, res) =>
 }));
 /* A delivery is Completed only when BOTH sides have signed off: the shipper ("I delivered it") and the sender ("I received it"), in either order. */
 /* Completed = both signed off AND, for pay-after-delivery orders, the M-Pesa payment received. */
-const finalize = (id) => q("UPDATE deliveries SET step=2 WHERE id=? AND step=1 AND ship_ok IS NOT NULL AND own_ok IS NOT NULL AND pay_state<>'later'").run(id);
+const finalize = async (id) => {
+  const r = await q("UPDATE deliveries SET step=2 WHERE id=? AND step=1 AND ship_ok IS NOT NULL AND own_ok IS NOT NULL AND pay_state<>'later'").run(id);
+  if (r.changes) await payShipper(id).catch((e) => console.error("[b2c] payout error for order", id, e.message)); /* the moment a delivery is completed, pay the shipper */
+  return r;
+};
+/* Automatic payout: the shipper's share (100 - PLATFORM_PCT %) of the delivery fee goes to their M-Pesa number the moment the delivery is completed.
+   Only orders the customer paid through M-Pesa qualify (cash never passes through us). One payout per order, ever (UNIQUE delivery_id). When B2C is not
+   set up, or a payout fails, nothing is lost: the amount stays "owed" in the ledger and the admin can retry or pay by hand. */
+async function payShipper(id, retry) {
+  if (!M.b2cEnabled()) return;
+  const d = await q("SELECT id, step, shipper, price, pay_state FROM deliveries WHERE id=?").get(id);
+  if (!d || d.step !== 2 || !d.shipper || d.pay_state !== "paid") return;
+  const amount = Math.floor(d.price * SHARE / 100); if (amount < 10) return; /* Safaricom's smallest payout is KES 10: leave it in the ledger */
+  const u = await q("SELECT phone FROM users WHERE id=?").get(d.shipper); if (!u) return;
+  const now = Date.now(); let row = await q("SELECT * FROM b2c WHERE delivery_id=?").get(String(id));
+  if (row && !(retry && row.status === "failed")) return; /* already paid, pending or being handled */
+  const orig = crypto.randomUUID();
+  if (row) await q("UPDATE b2c SET status='pending', orig_id=?, note='retrying', phone=?, amount=?, updated=? WHERE id=?").run(orig, u.phone, amount, now, row.id);
+  else { try { await q("INSERT INTO b2c(delivery_id,shipper,phone,amount,status,orig_id,note,created,updated) VALUES(?,?,?,?,'pending',?,'sending',?,?)").run(String(id), d.shipper, u.phone, amount, orig, now, now); } catch (e) { return; } }
+  try {
+    const r = await M.b2c({phone: u.phone, amount, originatorId: orig, remarks: "SMD delivery " + id});
+    if (r.accepted) await q("UPDATE b2c SET conv_id=?, note='sent to Safaricom, waiting for the result', updated=? WHERE orig_id=?").run(r.conversationId, Date.now(), orig);
+    else await q("UPDATE b2c SET status='failed', note=?, updated=? WHERE orig_id=? AND status='pending'").run(r.desc, Date.now(), orig);
+  } catch (e) { /* we could not reach Safaricom: the money may or may not have moved, so stay pending until the result arrives or the admin checks */
+    await q("UPDATE b2c SET note='no answer from Safaricom: check the M-Pesa statement before retrying', updated=? WHERE orig_id=?").run(Date.now(), orig);
+  }
+}
 async function signOff(id, col, who, whoId) {
   const r = await q("UPDATE deliveries SET " + col + "=? WHERE id=? AND " + who + "=? AND step=1 AND " + col + " IS NULL").run(Date.now(), id, whoId);
   if (!r.changes) return false;
@@ -1129,6 +1194,28 @@ app.post("/hooks/pay/:secret", rateLimit({windowMs: 60000, limit: 120, standardH
   res.json({ResultCode: 0, ResultDesc: "Accepted"});
 });
 
+/* Safaricom's answer to a payout (B2C). Same authentication as the payment callback. */
+const b2cHook = (kind) => async (req, res) => {
+  const secret = M.cfg().callbackSecret;
+  if (!secret || !eq(req.params.secret, secret)) return res.status(404).end();
+  if (ALLOW_IPS.length && !ALLOW_IPS.includes(String(req.ip).replace(/^::ffff:/, ""))) return res.status(404).end();
+  try {
+    const r = kind === "result" ? M.parseB2C(req.body) : (req.body && req.body.Result ? M.parseB2C(req.body) : null);
+    const row = r && await q("SELECT * FROM b2c WHERE orig_id=?").get(r.originatorId);
+    if (!row) console.error("[b2c] " + kind + " for an unknown or malformed payout");
+    else if (kind === "timeout") { await q("UPDATE b2c SET note='Safaricom timed out: check the M-Pesa statement before retrying', updated=? WHERE id=? AND status='pending'").run(Date.now(), row.id); }
+    else if (r.code === 0) {
+      const odd = r.amount != null && r.amount !== row.amount ? " (Safaricom reports KES " + r.amount + ", expected " + row.amount + ")" : "";
+      await q("UPDATE b2c SET status='success', receipt=?, note=?, updated=? WHERE id=? AND status<>'success'").run(r.receipt, "paid" + odd, Date.now(), row.id); /* money moved: always honoured */
+      if (odd) console.error("[b2c] AMOUNT DIFFERS for payout", row.id, odd);
+    } else await q("UPDATE b2c SET status='failed', note=?, updated=? WHERE id=? AND status='pending'").run(r.desc || "failed", Date.now(), row.id);
+  } catch (e) { console.error("[b2c] callback error:", e.message); }
+  res.json({ResultCode: 0, ResultDesc: "Accepted"});
+};
+const hookLimit = rateLimit({windowMs: 60000, limit: 120, standardHeaders: false, legacyHeaders: false});
+app.post("/hooks/b2c/:secret/result", hookLimit, express.json({limit: "20kb"}), b2cHook("result"));
+app.post("/hooks/b2c/:secret/timeout", hookLimit, express.json({limit: "20kb"}), b2cHook("timeout"));
+
 app.use((err, req, res, next) => {
   if (err.type === "entity.parse.failed") err = new HttpError(400, "Invalid JSON.");
   if (err.type === "entity.too.large") err = new HttpError(413, "Request too large.");
@@ -1141,6 +1228,7 @@ async function cleanup() {
   await q("DELETE FROM sessions WHERE exp<?").run(now); await q("DELETE FROM resets WHERE exp<?").run(now); await q("DELETE FROM email_codes WHERE exp<?").run(now);
   for (const u of await q("SELECT id FROM users WHERE email_verified=0 AND created<?").all(now - 24 * 3600e3)) await dropUnverified(u.id);
   await q("DELETE FROM fails WHERE until<? AND n=0").run(now);
+  await q("DELETE FROM order_photos WHERE (delivery_id IS NULL AND created<?) OR (delivery_id IS NOT NULL AND delivery_id NOT IN (SELECT id FROM deliveries))").run(now - 24 * 3600e3);
 }
 setInterval(() => cleanup().catch((e) => console.error("cleanup failed:", e.message)), 3600e3).unref();
 const ready = initDb(); /* tables, upgrades, sample shops, admins: must finish before we accept requests */

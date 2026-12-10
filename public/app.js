@@ -24,8 +24,8 @@ function api(method,path,body,tries){
       throw new Error("Cannot reach the server. It may be waking up: wait a few seconds and try again.")})}
 function sessionEnded(){if(!me)return;resetLocal();toast("Your session expired. Please log in again.")}
 function resetLocal(){me=null;lastOrder=null;["rn","rp","mpPhone","drop","it","land"].forEach(function(k){var e=$(k);if(e)e.value=""});seenJobs=null;$("a-agree").checked=false;$("a-idc").checked=false;$("consentBox").style.display="none";myShops=[];cart={};cartShop=null;cache={mine:[],jobs:[],jm:[]};try{google.accounts.id.disableAutoSelect()}catch(e){}
-  ["a-name","a-phone","a-email","a-pw","a-code","a-idn","a-dob","a-addr","a-shop","shopOther","land","drop","it","rn","rp","q","mpPhone"].forEach(function(i){$(i).value=""});closePay();payMethod="cod";
-  pins.pick=null;pins.drop=null;chatReset();setRole("sender");setMode("login");show("auth")}
+  ["a-name","a-phone","a-email","a-pw","a-code","a-idn","a-dob","a-addr","a-shop","land","drop","it","rn","rp","q","mpPhone"].forEach(function(i){$(i).value=""});closePay();payMethod="cod";
+  pins.pick=null;pins.drop=null;chatReset();setRole("sender");setMode(startMode());show("auth")}
 
 /* Map */
 function order(){return Object.keys(AREAS).sort(function(a,b){return AREAS[a].pos-AREAS[b].pos})}
@@ -95,14 +95,18 @@ document.addEventListener("click",function(e){var g=e.target.closest("[data-go]"
 /* Auth */
 function setRole(r){role=r;document.querySelectorAll("#roleSeg button").forEach(function(b){b.classList.toggle("on",b.dataset.r===r)});
   var su=mode==="signup"||mode==="gsetup";$("g-ship").style.display=(su&&r==="shipper")?"block":"none";$("g-owner").style.display=(su&&r==="owner")?"block":"none";$("g-consent").style.display=su?"block":"none";$("g-idc").style.display=(su&&r==="shipper")?"flex":"none";
+  var RN={sender:["📦 Ordinary user (sender)","Order from listed shops and have it delivered. Pay with M-Pesa."],shipper:["🏍️ Shipper","Deliver for people near you and earn. We check your ID first, then you see jobs."],owner:["🏪 Shop owner","List your goods, set opening hours, track stock and sell at the counter."]};
+  $("rbName").textContent=RN[r][0];if(mode==="signup")$("aS").textContent=RN[r][1];
   $("roleNote").textContent=r==="sender"?"Request deliveries from local shops.":r==="owner"?"Sell through SMD: list your goods and their prices.":"Accept delivery jobs and get paid on delivery."}
 function setMode(m){mode=m;$("aErr").textContent="";
-  var T={login:["Welcome back","Log in to continue.","Log in","New here? Sign up"],signup:["Create account","Choose your account type to begin.","Sign up","Have an account? Log in"],
+  var T={welcome:["Welcome to SMD","Choose how you will use SMD.","","Log in"],login:["Welcome back","Log in to continue.","Log in","New here? Choose account type"],signup:["Create account","","Sign up","Have an account? Log in"],
     forgot:["Reset password","Enter your email and we will send you a reset code.","Send reset code","Back to log in"],
     reset:["Enter reset code","Enter the code we sent and choose a new password.","Reset password","Back to log in"],
     gsetup:["Almost there","Finish setting up your account.","Create my account","Cancel"],
     verify:["Verify your email","Enter the 6-digit code we sent to your email.","Verify email","Back to log in"]}[m];
   $("aT").textContent=T[0];$("aS").textContent=T[1];$("aBtn").textContent=T[2];$("aSw").textContent=T[3];
+  var wl=m==="welcome";$("authMap").style.display=wl?"none":"block";$("welcome").style.display=wl?"block":"none";$("authCard").style.display=wl?"none":"block";
+  $("roleBanner").style.display=m==="signup"?"block":"none";$("roleSeg").style.display=m==="signup"?"none":"flex";document.querySelector("#g-role>label").style.display=m==="signup"?"none":"block";
   var gs=m==="gsetup",sg=m==="signup"||gs;$("g-role").style.display=sg?"block":"none";$("g-name").style.display=sg?"block":"none";$("g-phone").style.display=sg?"block":"none";
   $("g-cred").style.display=gs?"none":"block";var vf=m==="verify";$("g-code").style.display=(m==="reset"||vf)?"block":"none";$("l-code").textContent=vf?"Verification code":"Reset code";$("a-code").maxLength=vf?6:12;$("a-code").inputMode=vf?"numeric":"text";$("a-email").readOnly=vf;$("l-email").textContent=m==="signup"?"Email (optional)":"Email or phone";$("n-email").style.display=m==="signup"?"block":"none";
   var nopw=m==="forgot"||vf;$("a-pw").parentNode.style.display=nopw?"none":"block";var pwi=$("a-pw");pwi.type="password";$("l-pw").style.display=nopw?"none":"block";
@@ -110,7 +114,11 @@ function setMode(m){mode=m;$("aErr").textContent="";
   $("l-pw").textContent=m==="reset"?"New password":"Password";$("a-pw").autocomplete=m==="login"?"current-password":"new-password";
   $("aFg").style.display=(m==="login"||vf)?"inline":"none";$("aFg").textContent=vf?"Resend code":"Forgot password?";setRole(role);renderG()}
 $("roleSeg").addEventListener("click",function(e){var b=e.target.closest("button");if(b)setRole(b.dataset.r)});
-$("aSw").addEventListener("click",function(){pendingG=null;setMode(mode==="login"?"signup":"login")});
+$("aSw").addEventListener("click",function(){pendingG=null;setMode(mode==="login"?"welcome":mode==="welcome"?"login":"login")});
+$("welcome").addEventListener("click",function(e){var b=e.target.closest(".wc");if(b){role=b.dataset.r;pendingG=null;setMode("signup");window.scrollTo(0,0)}});
+$("wLogin").addEventListener("click",function(){setMode("login")});
+$("rbChange").addEventListener("click",function(){setMode("welcome")});
+function startMode(){try{return localStorage.getItem("smd_seen")==="1"?"login":"welcome"}catch(e){return"welcome"}}
 $("aFg").addEventListener("click",function(){if(mode==="verify")return resendCode();setMode("forgot")});
 $("a-code").addEventListener("keydown",function(e){if(e.key==="Enter")$("aBtn").click()});
 function toVerify(email,msg){busy=false;$("aBtn").disabled=false;$("a-pw").value="";$("a-code").value="";setMode("verify");$("a-email").value=email;$("aS").textContent=msg;resendAt=Date.now()+60000;$("a-code").focus()}
@@ -141,7 +149,7 @@ $("aBtn").addEventListener("click",function(){
   var req=mode==="signup"?api("POST","/auth/signup",shipFields({name:name,phone:ph,email:em,password:pw,role:role})):api("POST","/auth/login",{email:em,password:pw});
   req.then(function(j){if(j.needsVerify)return toVerify(j.shown||j.email,"We sent a 6-digit code "+(j.via==="sms"?"by SMS to ":"to ")+(j.shown||j.email)+". Enter it to continue.");start(j.user)})
     .catch(function(e){if(e.data&&e.data.needsVerify)return toVerify(e.data.shown||e.data.email||em,e.message);fl(e)})});
-function start(u,shops){
+function start(u,shops){try{localStorage.setItem("smd_seen","1")}catch(e){}
   chatReset();me=u;if(u.needConsent)showConsent();myShops=shops||[];busy=false;$("aBtn").disabled=false;["a-name","a-phone","a-email","a-pw","a-code","a-idn","a-dob","a-addr","a-shop"].forEach(function(i){$(i).value=""});navFor(u);
   var f=u.name.split(" ")[0];$("hi").textContent="Hi, "+f+"!";$("hj").textContent="Hi, "+f+"!";
   if(u.role==="sender"){initPins();if(!shops)api("GET","/me").then(function(j){myShops=j.shops;fillShops()},function(){});fillShops();loadCatalog()}else if(u.role==="shipper"){$("jf").value=u.area||"all";pushSync();watchStart()}
@@ -287,6 +295,9 @@ function renderMoney(){return api("GET","/admin/money").then(function(j){
     box.appendChild(moneyRow(x.name+(x.area?" ("+x.area+")":""),sub,x.owed?fmt(x.owed):"✓ settled",x.owed?payoutBtn(kind,x,renderMoney):null))});
     if(!any)box.appendChild(el("p","note",empty))}
   list($("mShips"),j.shippers,"shipper","Nothing earned yet.");list($("mShops"),j.shops,"shop","No goods sold through M-Pesa yet.");
+  var au=$("mAuto");au.textContent="";$("mAutoNote").textContent=j.autoOn?"Shippers are paid to their M-Pesa number the moment a delivery is completed. Waiting means Safaricom has not answered yet: check your M-Pesa statement before retrying.":"Not set up yet: shippers' earnings are listed above and you pay them by hand. See the README to switch automatic payouts on.";
+  (j.auto||[]).forEach(function(x){var rt=null;if(x.status==="failed"&&j.autoOn){rt=el("button","lnk","Retry");rt.type="button";rt.onclick=function(){rt.disabled=true;api("POST","/admin/b2c/"+x.id+"/retry").then(function(){toast("Payout sent again");renderMoney()},function(e){rt.disabled=false;toast(e.message)})}}
+    au.appendChild(moneyRow(x.name+" · order "+x.order,({success:"Paid",pending:"Waiting",failed:"Failed"}[x.status]||x.status)+(x.receipt?" · "+x.receipt:"")+(x.status!=="success"&&x.note?" · "+x.note:""),fmt(x.amount),rt))});
   var h=$("mHist");h.textContent="";if(!j.payouts.length)h.appendChild(el("p","note","No payouts recorded yet."));
   j.payouts.forEach(function(p){h.appendChild(moneyRow(p.label,new Date(p.at||p.created).toLocaleDateString("en-KE")+(p.note?" · "+p.note:""),fmt(p.amount)))})},function(e){toast(e.message)})}
 
@@ -440,11 +451,10 @@ function curShop(){var v=$("shopSel").value;if(v.indexOf("c:")!==0)return null;v
 function loadCatalog(){return api("GET","/shops").then(function(j){if(JSON.stringify(j)!==JSON.stringify(catalog)){catalog=j;fillShops()}},function(){})}
 function fillShops(){var a=$("from").value,s=$("shopSel"),keep=s.value;s.textContent="";
   catalog.filter(function(x){return x.area===a}).sort(function(p,q){return (q.open?1:0)-(p.open?1:0)}).forEach(function(x){var o=new Option((x.rec?"⭐ ":"")+x.name+(x.open?"":" · Closed"),"c:"+x.id);if(!x.open)o.disabled=true;s.add(o)});
-  myShops.filter(function(x){return x.a===a}).forEach(function(x){s.add(new Option(x.n,"m:"+x.n))});
-  s.add(new Option("✏️ Other: type a shop name",OTHER));
+  if(!s.options.length){var none=new Option("No listed shops in this area yet","");none.disabled=true;s.add(none)}
   if(keep&&Array.prototype.some.call(s.options,function(o){return o.value===keep&&!o.disabled}))s.value=keep;else{var f=Array.prototype.filter.call(s.options,function(o){return !o.disabled})[0];if(f)s.value=f.value}shopToggle()}
 function shopStatus(){var cs=curShop(),p=$("shopStat");p.textContent="";p.className="shopstat";if(!cs||!cs.hoursSet&&cs.open){return}p.textContent=(cs.open?"🟢 ":"🔴 ")+cs.hoursLabel;p.classList.add(cs.open?"ok":"no")}
-function shopToggle(){shopStatus();$("otherWrap").style.display=$("shopSel").value===OTHER?"block":"none";renderGoods()}
+function shopToggle(){shopStatus();renderGoods()}
 function whoLine(){var n=$("rn").value.trim(),p=$("rp").value.trim();$("whoLine").textContent=me&&n===me.name&&p===me.phone?"You · "+n+" · "+p:(n||"Someone")+" · "+p}
 function prefillOrder(force){if(!me)return;var rn=$("rn"),rp=$("rp");if(force||!rn.value.trim())rn.value=me.name||"";if(force||!rp.value.trim())rp.value=me.phone||"";
   if(!$("mpPhone").value&&me.phone)$("mpPhone").value=me.phone;
@@ -455,12 +465,21 @@ function loadLast(){return api("GET","/deliveries").then(function(l){var d=l&&l[
 $("whoEdit").addEventListener("click",function(){var b=$("whoBox"),open=b.style.display==="none";b.style.display=open?"block":"none";this.textContent=open?"Done":"Change";if(open)$("rn").focus();else whoLine()});
 ["rn","rp"].forEach(function(i){$(i).addEventListener("input",whoLine)});
 $("to").addEventListener("change",function(){this.dataset.touched="1"});
+/* Photo of goods that are not on the shop's list: shrunk on the phone, uploaded, then attached to the order by id */
+var itPhoto=null,itBusy=false;
+function clearPhoto(){itPhoto=null;$("itPrev").style.display="none";$("itPrev").removeAttribute("src");$("itRm").style.display="none";$("itFile").value="";$("itPick").textContent="📷 Add photo"}
+function shrink(file){return new Promise(function(res,rej){var url=URL.createObjectURL(file),im=new Image();im.onload=function(){var k=Math.min(1,1280/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(im.width*k));c.height=Math.max(1,Math.round(im.height*k));c.getContext("2d").drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(url);c.toBlob(function(b){b?res(b):rej(new Error("Could not read that photo."))},"image/jpeg",.8)};im.onerror=function(){URL.revokeObjectURL(url);rej(new Error("That file is not a photo we can read."))};im.src=url})}
+$("itPick").addEventListener("click",function(){$("itFile").click()});
+$("itRm").addEventListener("click",clearPhoto);
+$("itFile").addEventListener("change",function(){var f=this.files&&this.files[0];if(!f)return;itBusy=true;itPhoto=null;$("itPick").textContent="Uploading…";$("err").textContent="";
+  shrink(f).then(function(b){$("itPrev").src=URL.createObjectURL(b);$("itPrev").style.display="block";return fetch("/api/deliveries/photo",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"image/jpeg"},body:b})}).then(function(r){return r.json().catch(function(){return{}}).then(function(j){if(!r.ok)throw new Error(j.error||"Could not upload the photo.");return j})})
+  .then(function(j){itPhoto=j.id;itBusy=false;$("itPick").textContent="📷 Change photo";$("itRm").style.display="inline-block"},function(e){itBusy=false;clearPhoto();$("err").textContent=e.message})});
 function cartCount(){var n=0;for(var k in cart)n+=cart[k];return n}
 function cartLines(){var cs=curShop(),o=[];if(!cs)return o;cs.items.forEach(function(i){if(cart[i.id])o.push({id:i.id,q:cart[i.id]})});return o}
 function goodsSum(){var cs=curShop(),t=0;if(cs)cs.items.forEach(function(i){t+=i.price*(cart[i.id]||0)});return t}
 function renderGoods(){var cs=curShop(),box=$("goods");if((cs?cs.id:null)!==cartShop){cart={};cartShop=cs?cs.id:null}
   box.textContent="";$("goodsCard").style.display=cs&&cs.items.length?"block":"none";
-  $("l-it").textContent=cs&&cs.items.length?"Other items not on the list (optional)":"Item name";
+  $("l-it").textContent=cs&&cs.items.length?"Something not on the shop's list? (optional)":"What do you need from this shop?";$("itNote").textContent=cs&&cs.items.length?"Describe it and add a photo so the shipper buys the right thing.":"Pick goods from the list above, or describe what you need and add a photo.";
   syncPay();
   if(cs)cs.items.forEach(function(i){var row=el("div","gi"+(cart[i.id]?" on":"")),t=el("div","gt"),q=el("div","qty"),m=el("button",null,"−"),n=el("span",null,String(cart[i.id]||0)),p=el("button",null,"+");
     t.appendChild(el("b",null,i.name));t.appendChild(el("small",null,i.unit+" · "+fmt(i.price)+(i.soldOut?" · Sold out":i.left?" · Only "+i.left+" left":"")));if(i.soldOut)row.classList.add("so");m.type="button";p.type="button";m.setAttribute("aria-label","Less "+i.name);p.setAttribute("aria-label","More "+i.name);
@@ -499,20 +518,22 @@ $("spd").addEventListener("click",function(e){var b=e.target.closest("button");i
   document.querySelectorAll("#spd button").forEach(function(x){x.classList.toggle("on",x===b)});updatePrice()});
 $("submit").addEventListener("click",function(){
   if(!me||me.role!=="sender"||busy)return;
-  var ids=["shopOther","drop","it","rn","rp"],bad=[],other=$("shopSel").value===OTHER;ids.forEach(function(k){$(k).classList.remove("bad")});
-  if(other&&$("shopOther").value.trim().length<2)bad.push("shopOther");
+  var ids=["drop","it","rn","rp"],bad=[];ids.forEach(function(k){$(k).classList.remove("bad")});$("itPick").classList.remove("bad");
+  if(!curShop()){$("err").textContent="Choose one of our listed shops.";return}
   ["drop","rn"].forEach(function(k){if($(k).value.trim().length<2)bad.push(k)});
-  if(!cartCount()&&$("it").value.trim().length<2)bad.push("it");
+  var typed=$("it").value.trim();
+  if(!cartCount()&&typed.length<2)bad.push("it");
+  if(typed&&!itPhoto){$("itPick").classList.add("bad");$("err").textContent="Add a photo of the item that is not on the list.";return}
+  if(itBusy){$("err").textContent="Please wait, the photo is still uploading.";return}
   if(!phoneOk($("rp").value))bad.push("rp");
   var csn=curShop();if(csn&&!csn.open){$("err").textContent="This shop is closed right now ("+csn.hoursLabel+"). Pick an open shop.";loadCatalog();return}
   var mp=MPESA&&payMethod==="mpesa",lt=MPESA&&payMethod==="later";if((mp||lt)&&!phoneOk($("mpPhone").value))bad.push("mpPhone");
   if(bad.length){if(bad.indexOf("rn")>-1||bad.indexOf("rp")>-1)$("whoBox").style.display="block";bad.forEach(function(k){$(k).classList.add("bad")});$("err").textContent="Please complete the highlighted fields. Phone looks like 0712 345 678.";$(bad[0]).focus();return}
   $("err").textContent="";
-  var from=$("from").value,cs=curShop(),sv=$("shopSel").value,shop=other?$("shopOther").value.trim():cs?cs.name:sv.slice(2),btn=$("submit"),mpNum=$("mpPhone").value.trim();busy=true;btn.disabled=true;
-  api("POST","/deliveries",{pay:mp?"mpesa":lt?"later":"cod",from:from,to:$("to").value,shop:shop,shopId:cs?cs.id:undefined,items:cs&&cartCount()?cartLines():undefined,custom:other,land:$("land").value.trim(),drop:$("drop").value.trim(),pp:pins.pick,dp:pins.drop,it:$("it").value.trim(),w:+$("wt").value,s:speed,rn:$("rn").value.trim(),rp:$("rp").value.trim()})
+  var from=$("from").value,cs=curShop(),sv=$("shopSel").value,shop=cs.name,btn=$("submit"),mpNum=$("mpPhone").value.trim();busy=true;btn.disabled=true;
+  api("POST","/deliveries",{pay:mp?"mpesa":lt?"later":"cod",from:from,to:$("to").value,shop:shop,shopId:cs.id,items:cartCount()?cartLines():undefined,photo:typed?itPhoto:undefined,land:$("land").value.trim(),drop:$("drop").value.trim(),pp:pins.pick,dp:pins.drop,it:$("it").value.trim(),w:+$("wt").value,s:speed,rn:$("rn").value.trim(),rp:$("rp").value.trim()})
   .then(function(d){busy=false;btn.disabled=false;
-    if(other&&!myShops.some(function(x){return x.a===from&&x.n.toLowerCase()===shop.toLowerCase()}))myShops.push({a:from,n:shop});
-    ["shopOther","land","it"].forEach(function(k){$(k).value=""});prefillOrder(true);cart={};cartShop=null;fillShops();initPins();
+    ["land","it"].forEach(function(k){$(k).value=""});clearPhoto();prefillOrder(true);cart={};cartShop=null;fillShops();initPins();
     if(d.payState==="awaiting"){go("hist");renderList(false,d.id);runPay(d,mpNum);return} /* order saved; now ask the phone for payment */
     toast("Request sent! ID "+d.id);go("hist");renderList(false,d.id)})
   .catch(function(e){busy=false;btn.disabled=false;$("err").textContent=e.message})});
@@ -559,6 +580,7 @@ function card(x,open,ctx){ /* ctx: s = sender, j = shipper job board, m = shippe
   if(ctx==="s"||ctx==="m"){if(x.payState==="paid")R.push(["Payment","Paid with M-Pesa"+(x.receipt?" · "+x.receipt:"")]);else if(x.payState==="awaiting")R.push(["Payment","M-Pesa payment not completed"]);else if(x.payState==="later")R.push(["Payment",ctx==="s"?"M-Pesa after you confirm you received it":"The sender pays by M-Pesa after confirming receipt"]);else R.push(["Payment","On delivery"])}
   if(ctx==="m"&&(x.payState==="paid"||x.payState==="later"))R.push(["Collect from recipient","Nothing: "+(x.payState==="paid"?"already paid by M-Pesa":"the sender pays through the app")]);
   R.forEach(function(r){var p=el("div");p.style.cssText="font-size:13px;margin:3px 0";var b=el("b",null,r[0]+": ");b.style.fontSize="13px";p.appendChild(b);p.appendChild(document.createTextNode(r[1]));dt.appendChild(p)});
+  if(x.photo){var gi=document.createElement("img");gi.className="gph";gi.alt="Photo of the item";gi.loading="lazy";gi.src="/api/deliveries/"+encodeURIComponent(x.id)+"/photo";dt.appendChild(gi)}
   if(x.pp)dt.appendChild(pinChip(x.pp,"Pickup pin",ctx!=="s"));if(x.dp)dt.appendChild(pinChip(x.dp,"Drop-off pin",ctx!=="s"));
   if(ctx==="j"){var a=el("button","btn","Accept job");a.addEventListener("click",function(e){e.stopPropagation();a.disabled=true;
     api("POST","/jobs/"+encodeURIComponent(x.id)+"/accept").then(function(){toast("Job accepted. See My jobs.")},function(er){toast(er.message)}).then(renderJobs)});dt.appendChild(a)}
@@ -607,7 +629,7 @@ setInterval(function(){if(!me||document.hidden||busy)return;var v=document.query
   if(v.id==="v-hist")renderList(false);else if(v.id==="v-jobs")renderJobs();else if(v.id==="v-mine")renderMine();else if(v.id==="v-home")renderHome();else if(v.id==="v-verify")refreshMe();else if(v.id==="v-admin")renderAdmin(true)},15000);
 
 /* Boot */
-function init(){document.querySelector("header small").textContent=order().join(" \u00b7 ");fill();drawMap($("homeMap"));drawMap($("authMap"));setMode("login");slg();loadG();
+function init(){document.querySelector("header small").textContent=order().join(" \u00b7 ");fill();drawMap($("homeMap"));drawMap($("authMap"));setMode(startMode());slg();loadG();
   api("GET","/me").then(function(j){start(j.user,j.shops)},function(){show("auth")})}
 /* Assistant chat. The conversation lives only in this page: it is not saved on the phone or the server. */
 var chatMsgs=[],chatWait=false;
@@ -629,7 +651,7 @@ function chatOpen(){$("chatBox").style.display="flex";$("chatFab").style.display
   chatSuggest();$("chatIn").focus()}
 function chatClose(){$("chatBox").style.display="none";$("chatFab").style.display=CHAT?"block":"none"}
 function setDraft(d){$("from").value=d.from;fillShops();var s=$("shopSel"),want=String(d.shop).toLowerCase(),f=Array.prototype.filter.call(s.options,function(o){return o.value!==OTHER&&o.text.replace("⭐ ","").toLowerCase()===want})[0];
-  if(f)s.value=f.value;else{s.value=OTHER;$("shopOther").value=d.shop}
+  if(f)s.value=f.value;else toast("That shop is not on our list, please pick one from the list.")
   shopToggle();$("to").value=d.to;$("drop").value=d.drop;$("it").value=d.it;$("wt").value=String(d.w);$("rn").value=d.rn;$("rp").value=d.rp;
   speed=d.s==="express"?"express":"standard";document.querySelectorAll("#spd button").forEach(function(x){x.classList.toggle("on",x.dataset.s===speed)});
   updatePrice();window.scrollTo(0,0);toast("Details filled in. Check them, then tap Send.")}

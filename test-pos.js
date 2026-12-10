@@ -1,4 +1,5 @@
 "use strict";
+process.env.ALLOW_OTHER_SHOPS = "1"; /* these tests order from typed shop names; test-listed.js checks the default (listed shops only) */
 /* Tests for stock, the shop till (POS), customers, credit and reports. Run: node test-pos.js */
 const {DatabaseSync} = require("node:sqlite"), {spawn} = require("node:child_process"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const rnd = () => 3900 + Math.floor(Math.random() * 900);

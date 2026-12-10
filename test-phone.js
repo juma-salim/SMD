@@ -1,4 +1,5 @@
 "use strict";
+process.env.ALLOW_OTHER_SHOPS = "1"; /* these tests order from typed shop names; test-listed.js checks the default (listed shops only) */
 /* Tests for phone-number sign up, login and password reset by SMS (fake SMS server). Run: node test-phone.js */
 const {spawn} = require("node:child_process"), http = require("node:http"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smd-phone-")), procs = [], texts = [];

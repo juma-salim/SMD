@@ -1,4 +1,5 @@
 "use strict";
+process.env.ALLOW_OTHER_SHOPS = "1"; /* these tests order from typed shop names; test-listed.js checks the default (listed shops only) */
 /* End-to-end tests: starts a real server on a temp database and exercises auth, privacy and job logic. Run: npm test */
 const {DatabaseSync} = require("node:sqlite"), {spawn} = require("node:child_process"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const PORT = 3900 + Math.floor(Math.random() * 90), BASE = "http://127.0.0.1:" + PORT;
@@ -223,9 +224,10 @@ const delivery = (extra) => Object.assign({from: "Mombasa", to: "Diani", shop: "
   const od = r.j; ok(r.j.shop === "Baraka Stores" && r.j.items.length === 2 && r.j.items[0].p === 250 && /2 × Sugar/.test(r.j.it) && r.j.custom === "", "order stores a snapshot of the goods and prices");
   r = await ADM.call("PATCH", "/api/admin/items/" + sugar, {price: 999}); ok(r.s === 200, "admin changes a price");
   r = await A.call("GET", "/api/deliveries"); const oldOrder = r.j.find((x) => x.id === od.id); ok(oldOrder.goods === 1040 && oldOrder.items[0].p === 250, "an existing order keeps the price it was made at");
-  r = await A.call("POST", "/api/deliveries", ord({items: [{id: sugar, q: 1}]})); ok(r.s === 201 && r.j.goods === 999, "new orders use the new price");
-  r = await A.call("POST", "/api/deliveries", ord({items: [{id: rice, q: 1}], it: "Matches (2 boxes)"})); ok(r.s === 201 && r.j.custom === "Matches (2 boxes)" && r.j.goods === 180, "typed items are kept alongside listed goods (not priced)");
-  r = await A.call("POST", "/api/deliveries", ord({items: [], it: "Charcoal"})); ok(r.s === 201 && r.j.goods === 0 && r.j.total === r.j.price, "a listed shop with only typed items has no goods charge");
+  const ph = async () => (await A.call("POST", "/api/deliveries/photo", JPEG(), {"content-type": "image/jpeg"}, true)).j.id; /* goods that are not on the list need a photo */
+  r = await A.call("POST", "/api/deliveries", ord({items: [{id: sugar, q: 1}], it: "", photo: undefined})); ok(r.s === 201 && r.j.goods === 999, "new orders use the new price");
+  r = await A.call("POST", "/api/deliveries", ord({items: [{id: rice, q: 1}], it: "Matches (2 boxes)", photo: await ph()})); ok(r.s === 201 && r.j.custom === "Matches (2 boxes)" && r.j.goods === 180, "typed items are kept alongside listed goods (not priced)");
+  r = await A.call("POST", "/api/deliveries", ord({items: [], it: "Charcoal", photo: await ph()})); ok(r.s === 201 && r.j.goods === 0 && r.j.total === r.j.price, "a listed shop with only typed items has no goods charge");
   r = await A.call("POST", "/api/deliveries", ord({items: [], it: ""})); ok(r.s === 400, "an order needs goods or an item name");
   r = await A.call("POST", "/api/deliveries", ord({items: [{id: rice, q: 0}]})); ok(r.s === 400, "quantity 0 rejected");
   r = await A.call("POST", "/api/deliveries", ord({items: [{id: rice, q: 51}]})); ok(r.s === 400, "quantity over 50 rejected");

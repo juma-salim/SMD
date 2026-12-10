@@ -1,4 +1,5 @@
 "use strict";
+process.env.ALLOW_OTHER_SHOPS = "1"; /* orders here use typed shop names; test-listed.js covers the default */
 /* Tests for the SMD assistant. A fake model API runs inside this test; the real server talks to it over HTTP. Run: node test-chat.js */
 const {DatabaseSync} = require("node:sqlite"), {spawn} = require("node:child_process"), http = require("node:http"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const C = require("./config");

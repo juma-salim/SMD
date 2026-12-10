@@ -115,4 +115,40 @@ function explain(code) {
     1001: "Another M-Pesa transaction is in progress on this number. Try again shortly.", 1019: "The payment request expired.", 1025: "Could not send the request to your phone. Try again."}[code] || "The payment was not completed.";
 }
 
-module.exports = {enabled, toMsisdn, timestamp, stkPush, stkQuery, parseCallback, explain, cfg, callbackUrl};
+/* ---- Business to Customer (B2C): pay a shipper's phone straight from our M-Pesa business account ----
+   Needs B2C enabled on your shortcode by Safaricom (a Paybill with the Business Payment feature, funded in its utility account) plus an API operator
+   (initiator). Set MPESA_B2C=1, MPESA_INITIATOR_NAME and either MPESA_SECURITY_CREDENTIAL (ready made) or MPESA_INITIATOR_PASSWORD + the Safaricom
+   certificate (MPESA_CERT_PEM, or MPESA_CERT_PATH to the .cer file). MPESA_B2C_SHORTCODE overrides the shortcode for payouts. */
+const crypto = require("node:crypto"), fs = require("node:fs");
+function securityCredential() {
+  if (process.env.MPESA_SECURITY_CREDENTIAL) return process.env.MPESA_SECURITY_CREDENTIAL.trim();
+  const pw = process.env.MPESA_INITIATOR_PASSWORD; let pem = (process.env.MPESA_CERT_PEM || "").replace(/\\n/g, "\n");
+  if (!pem && process.env.MPESA_CERT_PATH) { try { pem = fs.readFileSync(process.env.MPESA_CERT_PATH, "utf8"); } catch (e) { return ""; } }
+  if (!pw || !pem) return "";
+  try { return crypto.publicEncrypt({key: pem, padding: crypto.constants.RSA_PKCS1_PADDING}, Buffer.from(pw)).toString("base64"); } catch (e) { return ""; }
+}
+const b2cEnabled = () => { const c = cfg(); return process.env.MPESA_B2C === "1" && enabled() && !!process.env.MPESA_INITIATOR_NAME && !!securityCredential() && c.callbackSecret.length >= 24 && (/^https:\/\//.test(c.callbackBase) || !!process.env.MPESA_BASE_URL); };
+const b2cUrl = (kind) => { const c = cfg(); return c.callbackBase + "/hooks/b2c/" + c.callbackSecret + "/" + kind; };
+/* Returns {accepted, conversationId, code, desc}. Throws only when we could not reach Safaricom at all (outcome unknown). */
+async function b2c({phone, amount, originatorId, remarks}) {
+  const msisdn = toMsisdn(phone);
+  if (!msisdn) return {accepted: false, code: "bad-phone", desc: "The shipper's phone number is not a valid Safaricom number."};
+  if (!Number.isInteger(amount) || amount < 10 || amount > 250000) return {accepted: false, code: "bad-amount", desc: "Amount must be between 10 and 250000."};
+  const {j} = await call("/mpesa/b2c/v3/paymentrequest", {
+    OriginatorConversationID: originatorId, InitiatorName: process.env.MPESA_INITIATOR_NAME, SecurityCredential: securityCredential(), CommandID: "BusinessPayment",
+    Amount: amount, PartyA: process.env.MPESA_B2C_SHORTCODE || cfg().shortcode, PartyB: msisdn, Remarks: String(remarks || "SMD delivery earnings").slice(0, 100),
+    QueueTimeOutURL: b2cUrl("timeout"), ResultURL: b2cUrl("result"), Occasion: "Delivery"
+  });
+  if (String(j.ResponseCode) === "0") return {accepted: true, conversationId: String(j.ConversationID || "")};
+  console.error("[mpesa] b2c rejected:", j.errorCode || j.ResponseCode, j.errorMessage || j.ResponseDescription || "");
+  return {accepted: false, code: String(j.errorCode || j.ResponseCode || "error"), desc: String(j.errorMessage || j.ResponseDescription || "Safaricom rejected the payout").slice(0, 200)};
+}
+/* The result Safaricom POSTs to ResultURL */
+function parseB2C(body) {
+  const r = body && body.Result; if (!r || typeof r.OriginatorConversationID !== "string") return null;
+  const meta = {}; for (const it of (r.ResultParameters && Array.isArray(r.ResultParameters.ResultParameter) ? r.ResultParameters.ResultParameter : [])) if (it && it.Key) meta[it.Key] = it.Value;
+  return {originatorId: r.OriginatorConversationID, conversationId: String(r.ConversationID || ""), code: Number(r.ResultCode), desc: String(r.ResultDesc || "").slice(0, 200),
+    receipt: r.TransactionID ? String(r.TransactionID).slice(0, 20) : null, amount: meta.TransactionAmount === undefined ? null : Number(meta.TransactionAmount)};
+}
+
+module.exports = {enabled, toMsisdn, timestamp, stkPush, stkQuery, parseCallback, explain, cfg, callbackUrl, b2cEnabled, b2c, parseB2C};

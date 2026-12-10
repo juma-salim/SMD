@@ -20,7 +20,14 @@
 <section id="v-auth" class="view on">
   <div class="card hero"><h2 id="aT">Welcome back</h2><p id="aS">Log in to send and track deliveries.</p>
     <div class="slg" data-slg></div><svg id="authMap" viewBox="0 0 320 210" width="100%" role="img" aria-label="Map of SMD service areas"></svg></div>
-  <div class="card">
+  <div id="welcome" style="display:none">
+    <button type="button" class="wc" data-r="sender"><span class="wi">📦</span><span class="wt"><b>I want things delivered</b><small>Order from local shops and have it brought to you. Pay safely with M-Pesa and track every step.</small></span><span class="wg">Sign up →</span></button>
+    <button type="button" class="wc" data-r="shipper"><span class="wi">🏍️</span><span class="wt"><b>I deliver</b><small>Pick delivery jobs near you and earn. 85% of each delivery fee is sent to your M-Pesa the moment it is done.</small></span><span class="wg">Sign up →</span></button>
+    <button type="button" class="wc" data-r="owner"><span class="wi">🏪</span><span class="wt"><b>I own a shop</b><small>List your goods and opening hours, track stock, sell at the counter with the built-in till, and see daily reports.</small></span><span class="wg">Sign up →</span></button>
+    <div class="wlog"><span>Already have an account?</span><button type="button" class="btn sec" id="wLogin">Log in</button></div>
+  </div>
+  <div class="card" id="authCard">
+    <div id="roleBanner" style="display:none"><div class="who"><div><small>Signing up as</small><b id="rbName"></b></div><button type="button" class="lnk" id="rbChange">Change</button></div></div>
     <div id="g-role"><label>I am a</label><div class="seg three" id="roleSeg"><button type="button" data-r="sender" class="on">📦 Sender</button><button type="button" data-r="shipper">🏍️ Shipper</button><button type="button" data-r="owner">🏪 Shop owner</button></div><p class="note" id="roleNote"></p></div>
     <div id="g-name"><label for="a-name">Full name</label><input id="a-name" maxlength="60" autocomplete="name"></div>
     <div id="g-phone"><label for="a-phone">Phone</label><input id="a-phone" type="tel" inputmode="tel" placeholder="0712 345 678" autocomplete="tel"></div>
@@ -66,7 +73,6 @@
     <svg id="formMap" viewBox="0 0 320 210" width="100%" role="img" aria-label="Selected route"></svg>
     <label for="from">Pickup area</label><select id="from"></select>
     <label for="shopSel">Shop</label><select id="shopSel"></select><p class="shopstat" id="shopStat"></p>
-    <div id="otherWrap" style="display:none"><label for="shopOther">Shop name</label><input id="shopOther" maxlength="60" placeholder="Type the shop name"></div>
     <label for="land">Pickup landmark (optional)</label><input id="land" maxlength="100" placeholder="e.g. next to the petrol station">
     <div id="pin-pick"></div>
     <label for="to">Drop-off area</label><select id="to"></select>
@@ -80,7 +86,8 @@
   </div>
   <div class="card">
     <b>Item details</b>
-    <label for="it" id="l-it">Item name</label><input id="it" maxlength="80" placeholder="e.g. Groceries, medicine, documents">
+    <label for="it" id="l-it">What do you need from this shop?</label><input id="it" maxlength="80" placeholder="e.g. 2 kg charcoal, a blue school notebook"><p class="note" id="itNote"></p>
+    <div class="phrow"><button type="button" class="btn sec sm" id="itPick">📷 Add photo</button><button type="button" class="lnk" id="itRm" style="display:none">Remove</button><img id="itPrev" alt="Photo of the item" style="display:none"><input type="file" id="itFile" accept="image/*" hidden></div>
     <div class="who"><div><small>Deliver to</small><b id="whoLine">You</b></div><button type="button" class="lnk" id="whoEdit">Change</button></div>
     <div id="whoBox" style="display:none"><div class="row"><div><label for="rn">Recipient name</label><input id="rn" maxlength="60" autocomplete="name"></div><div><label for="rp">Recipient phone</label><input id="rp" type="tel" inputmode="tel" placeholder="0712 345 678" autocomplete="tel"></div></div></div>
     <details class="opt" id="wtBox"><summary>Weight <span id="wtSum">Up to 2 kg</span> <em>optional</em></summary><select id="wt" aria-label="Item weight"></select></details>
@@ -170,6 +177,7 @@
   <div class="card"><b>Payments to refund</b><p class="note">Double payments, wrong amounts, or payments for cancelled orders. Send the money back from your M-Pesa portal, then mark it as refunded here.</p><div id="mIssues"></div></div>
   <div class="card"><b>Owed to shippers</b><div id="mShips"></div></div>
   <div class="card"><b>Owed to shops</b><div id="mShops"></div></div>
+  <div class="card"><b>Automatic shipper payouts</b><p class="note" id="mAutoNote"></p><div id="mAuto"></div></div>
   <div class="card"><b>Recent payouts</b><div id="mHist"></div></div>
 </section>
 

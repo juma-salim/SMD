@@ -1,4 +1,5 @@
 "use strict";
+process.env.ALLOW_OTHER_SHOPS = "1"; /* these tests order from typed shop names; test-listed.js checks the default (listed shops only) */
 /* End-to-end tests: starts a real server on a temp database and exercises auth, privacy and job logic. Run: npm test */
 const {DatabaseSync} = require("node:sqlite"), {spawn} = require("node:child_process"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const PORT = 3900 + Math.floor(Math.random() * 90), BASE = "http://127.0.0.1:" + PORT;
@@ -71,7 +72,7 @@ const delivery = (extra) => Object.assign({from: "Mombasa", to: "Diani", shop: "
   r = await ADM.call("DELETE", "/api/admin/items/" + milk.id); ok(r.s === 200, "admin removes a good");
   r = await OW.call("DELETE", "/api/owner/items/" + rice.id); ok(r.s === 200 && r.j.shop.items.length === 1, "owner removes a good");
   r = await OW.call("PATCH", "/api/owner/shop", {name: "Mama Njeri Mini Mart"}); ok(r.s === 200 && r.j.shop.name === "Mama Njeri Mini Mart", "owner renames the shop");
-  r = await SND.call("POST", "/api/deliveries", delivery({from: "Diani", to: "Ukunda", shop: undefined, shopId: cs.id, items: [{id: sugar.id, q: 2}]}));
+  r = await SND.call("POST", "/api/deliveries", delivery({from: "Diani", to: "Ukunda", shop: undefined, shopId: cs.id, items: [{id: sugar.id, q: 2}], it: ""}));
   ok(r.s === 201 && r.j.goods === 480, "a customer orders goods from the owner's shop at the owner's price");
 
   console.log("Near you, ratings");
